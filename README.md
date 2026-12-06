@@ -56,8 +56,20 @@ node tools/setup-hooks.mjs
 
 跳过：`SKIP_HOOKS=1 git commit ...`，仅限「只改文档/报告、不碰 `mock/db`、`knowledge/`、人设、`spec/`」的提交，理由见[踩坑录 P38](docs/pitfalls.md#p38-校验规则把审计时间当业务时间护栏上线当天就堵死全部提交)。
 
-## 联网兜底
+## 手机页（H5）
 
+给「一迈一记」做的手机端聊天页，小程序样式，**不改 dsh 一行**——把 dsh 当引擎，前端自己控制。
+
+```bash
+node app/server.mjs                 # http://127.0.0.1:8787
+node app/server.mjs --host 0.0.0.0  # 手机同局域网可访问
+```
+
+`app/web/` 是前端（视觉变量收在 `style.css` 的 `:root`），`app/server.mjs` 是 BFF（一句话 → 一次 headless 调用 → SSE），`app/overlay.yml` 负责把模型路由切到账号通道并关掉编码工具。细节、事件表与改动方式见[手机页说明](app/README.md)。
+
+**它不是第二个 agent**：人设、8 个工具、知识库、`mock/db` 全部与桌面版同一套，页面说的每句话都真实写库。测试完要还原就 `git checkout -- mock/db`。
+
+## 联网兜底
 能力分为 **8 个本地工具 + dsh 提供的 web_search / web_fetch**，网络后端由已安装的 provider 提供，不在小迈插件重复注册。知识库优先，命中就不联网；仅未收录、会变的信息、明确最新或明显过期时兜底，医疗禁区仍优先，网络来源单独标注。完整纪律见 AGENTS.md。
 
 **工具可见性是两层，缺一层就「装而不见」**：profile 的 `dsh.profile.bundles` 装的是后端（provider），`preset-source/xiaomai/cordis.patch.yml` 的 `plugins:` 才是模型最终看到的工具集合，而且是**全集而非增量**——不列 `tool-web` 就永远没有 `web_search`，哪怕市场里显示已安装、Key 也测通了。详见[踩坑录 P36](docs/pitfalls.md#p36-preset-的-plugins-是全量白名单不列就没有)。

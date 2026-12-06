@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>小迈 · 一迈一记</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="shell">
+    <div class="phone">
+      <!-- 状态栏：桌面预览时撑出手机感，真机上不显示（真机由系统状态栏占位） -->
+      <div class="statusbar">
+        <span class="sb-time">9:41</span>
+        <span class="sb-icons"><i class="sb-signal"></i><i class="sb-wifi"></i><i class="sb-batt"></i></span>
+      </div>
+
+      <header class="nav">
+        <div class="nav-main">
+          <div class="nav-title">小迈</div>
+          <div class="nav-sub">一迈一记 · 家庭喂养助手</div>
+        </div>
+        <button class="nav-btn" id="newChat" title="开始新对话">新对话</button>
+      </header>
+
+      <main class="chat" id="list" aria-live="polite">
+        <div class="dayline"><span>今天</span></div>
+        <div class="hint" id="hint">
+          记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「三个月该练趴还是翻身」。
+        </div>
+      </main>
+
+      <footer class="composer">
+        <textarea id="input" rows="1" placeholder="记一笔，或问问该注意什么" enterkeyhint="send"></textarea>
+        <button id="send" class="send" aria-label="发送">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path d="M3.4 20.4 21 12 3.4 3.6 3.4 10.1 15 12 3.4 13.9z" fill="currentColor"/>
+          </svg>
+        </button>
+      </footer>
+    </div>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>

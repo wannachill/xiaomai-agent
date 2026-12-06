@@ -1,0 +1,293 @@
+/* ============================================================
+   小迈手机页 · 样式变量层
+   所有视觉决定集中在这里：等「一迈一记」小程序的原样式给我，
+   只改这一层 + 卡片结构，不用动布局和交互。
+   尺寸口径按小程序：设计宽 375，1rpx = 0.5px。
+   ============================================================ */
+:root {
+  --brand: #ff7a45;          /* 主色：暖橙，喂养类偏温和 */
+  --brand-press: #ef6a35;
+  --brand-soft: #fff1ea;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1f2329;
+  --text-2: #8a8f99;
+  --line: #ebedf0;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --gap: 10px;
+  --pad: 14px;
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --shadow: 0 24px 60px rgba(16, 24, 40, .18);
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--bg);
+}
+
+/* 默认就是"真机屏幕"：铺满容器，和微信小程序里看到的一样。
+   手机壳只在窗口足够宽时才出现，免得在窄预览里被挤成畸形。 */
+body { overflow: hidden; }
+
+.shell {
+  height: 100dvh;
+  display: flex;
+}
+
+.phone {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  position: relative;
+}
+
+.statusbar { display: none; }
+
+.statusbar {
+  flex: none;
+  height: 34px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+}
+.sb-icons { display: flex; align-items: center; gap: 5px; }
+.sb-icons i { display: block; background: currentColor; border-radius: 1px; }
+.sb-signal { width: 14px; height: 9px; clip-path: polygon(0 100%, 22% 100%, 22% 55%, 0 55%, 0 100%, 33% 100%, 33% 38%, 55% 38%, 55% 100%, 66% 100%, 66% 20%, 88% 20%, 88% 100%); }
+.sb-wifi { width: 12px; height: 9px; border-radius: 0 0 6px 6px; }
+.sb-batt { width: 20px; height: 10px; border-radius: 3px; opacity: .85; }
+
+/* ---- 导航栏：小程序 44px 标准 ---- */
+.nav {
+  flex: none;
+  min-height: 48px;
+  padding: 6px var(--pad) 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.nav-main { flex: 1; min-width: 0; }
+.nav-title { font-size: 17px; font-weight: 600; line-height: 22px; }
+.nav-sub {
+  font-size: 11px;
+  color: var(--text-2);
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  cursor: pointer;
+}
+.nav-btn:active { background: #eceef1; }
+
+/* ---- 消息区 ---- */
+.chat {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--pad);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  scroll-behavior: smooth;
+}
+
+.dayline { text-align: center; margin: 2px 0 6px; }
+.dayline span {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--text-2);
+  background: #eceef1;
+  border-radius: 8px;
+}
+
+.hint {
+  margin: auto 6px;
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+}
+
+.row { display: flex; }
+.row.user { justify-content: flex-end; }
+.row.bot { justify-content: flex-start; }
+
+.bubble {
+  max-width: 79%;
+  padding: 9px 12px;
+  font-size: 15px;
+  line-height: 1.58;
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: pop .18s ease-out;
+}
+.row.user .bubble {
+  color: #fff;
+  background: var(--brand);
+  border-radius: var(--radius) var(--radius) 4px var(--radius);
+}
+.row.bot .bubble {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) var(--radius) 4px;
+}
+.row.bot .bubble.err { border-color: #ffd6d3; background: #fff7f6; color: #b42318; }
+
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* 进度行：让"在查知识库"可见，避免 5 秒空白 */
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.progress:first-child { margin-top: 0; }
+.progress .dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+  animation: blink 1s infinite ease-in-out;
+}
+@keyframes blink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+/* 光标：打字机效果用 */
+.caret::after {
+  content: "";
+  display: inline-block;
+  width: 2px; height: 15px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--brand);
+  animation: blink .9s step-end infinite;
+}
+
+/* ---- 记录卡片：小程序"记一笔"那种卡 ---- */
+.card {
+  margin-top: 8px;
+  padding: 11px 12px;
+  background: var(--brand-soft);
+  border: 1px solid #ffe0d2;
+  border-radius: var(--radius-sm);
+}
+.card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #b25a34;
+}
+.card-main {
+  margin-top: 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+}
+.card-num { font-size: 22px; font-weight: 600; line-height: 1; letter-spacing: -.5px; }
+.card-unit { font-size: 12px; color: var(--text-2); }
+.card-note { margin-top: 4px; font-size: 12px; color: var(--text-2); }
+
+/* ---- 来源标签：把「（来源：xxx.md）」抽出来单独成行 ---- */
+.sources { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+.src {
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* ---- 输入区 ---- */
+.composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.composer textarea {
+  flex: 1;
+  max-height: 96px;
+  min-height: 38px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  outline: none;
+  resize: none;
+}
+.composer textarea:focus { border-color: #ffc6ad; background: #fff; }
+.send {
+  flex: none;
+  width: 38px; height: 38px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: var(--brand);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform .12s ease, background .12s ease;
+}
+.send:active { transform: scale(.94); background: var(--brand-press); }
+.send[disabled] { opacity: .45; pointer-events: none; }
+
+/* ---- 宽窗口：套一个手机壳预览，方便在桌面上看整体比例 ---- */
+@media (min-width: 900px) {
+  body {
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: #e9ebef;
+  }
+  .shell { height: auto; }
+  .phone {
+    flex: none;
+    width: auto;
+    aspect-ratio: 375 / 812;
+    height: min(812px, calc(100dvh - 48px));
+    border-radius: 44px;
+    box-shadow: var(--shadow);
+  }
+  .statusbar { display: flex; }
+}

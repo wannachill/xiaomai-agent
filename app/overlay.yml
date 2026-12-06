@@ -1,0 +1,59 @@
+# 手机页（app/server.mjs）运行时 overlay。
+#
+# 为什么必须有：headless profile 默认走 `deepseek-official` 的 api-key 路由，
+# 而本机登录的是账号通道（desktop profile 里配的 deepseek-account），
+# 不加这份 overlay 会直接报 MISSING_CREDENTIAL。
+#
+# 与 eval/overlay.net.yml 的差别只有语义来源不同：跑测要可复现、要禁编码工具，
+# 这里要的是"和家长聊天"，所以：
+#   · 保留 tool-web（人设「联网兜底」才有的兜底，禁掉就永远只能答知识库）
+#   · 其余口径与跑测一致：编码类工具全关，fs 只读，否则模型可能绕开业务工具直接改 json
+#
+# 刻意不写进 profile 配置，避免影响 desktop / web 的日常使用。
+- id: credentials
+  disabled: false
+- id: deepseek-account
+  disabled: false
+- id: authorization
+  disabled: false
+# 账号路由 + flash + 关思考：聊天要快，长思考会让首页一句话等十几秒
+- id: agent-default-model
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: off
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-fs
+  config:
+    read: true
+    readImage: true
+    write: false
+    edit: false
+    applyPatch: false
+# headless 默认不带 time-context，补上，否则「刚刚 / 半小时前」没有时间基准
+- insert:
+    - id: time-context
+      name: '@deepseek-ai/dsh-time-context'
