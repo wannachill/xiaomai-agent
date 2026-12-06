@@ -1,0 +1,12 @@
+# dsh-plugin-xiaomai: 在 profile 根插入工具服务行，业务注册由 index.js 完成。
+#
+# 行名用 './index.js'：app-boot 的 loadOverlayPatches -> anchorInsertedPluginNames 会把
+# 相对 specifier 锚定成「本 patch 文件旁边的 index.js」的 file: URL，不依赖 profile
+# 包名的两段解析。index.js 内部的 `@deepseek-ai/dsh-tools` 由 peerDependencies 声明，
+# 走 profile-resolution 的 linked 层解析回 dsh 安装目录。
+#
+# 卸载本 bundle 时这一行随 layer 一起消失，ctx.tools.register 的 effect 随之 dispose，
+# 工具从模型可见目录里消失。
+- insert:
+    - id: xiaomai-tools
+      name: './index.js'

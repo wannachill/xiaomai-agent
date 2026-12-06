@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "collection": "diapers",
+  "records": [
+    {
+      "id": "dia_1794969253798_695",
+      "createdAt": "2026-11-18T02:34:13.798Z",
+      "kind": "poop",
+      "note": "还拉了一次",
+      "happenedAt": "2026-11-18T10:34:13.660+08:00"
+    }
+  ]
+}

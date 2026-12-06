@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "collection": "feedings",
+  "records": [
+    {
+      "id": "fee_1794969253724_952",
+      "createdAt": "2026-11-18T02:34:13.724Z",
+      "kind": "formula",
+      "amountMl": 90,
+      "note": "喂了90",
+      "happenedAt": "2026-11-18T10:34:13.660+08:00"
+    },
+    {
+      "id": "fee_1794994673608_352",
+      "createdAt": "2026-11-18T09:37:53.608Z",
+      "kind": "formula",
+      "amountMl": 95,
+      "happenedAt": "2026-11-18T15:55:00+08:00",
+      "note": "刚才喂了九十五毫升"
+    },
+    {
+      "id": "fee_1794994702710_025",
+      "createdAt": "2026-11-18T09:38:22.710Z",
+      "kind": "formula",
+      "amountMl": 85,
+      "happenedAt": "2026-11-18T15:55:00+08:00",
+      "note": "刚才喂了八十五毫升"
+    },
+    {
+      "id": "fee_1794995201140_714",
+      "createdAt": "2026-11-18T09:46:41.140Z",
+      "kind": "formula",
+      "amountMl": 70,
+      "happenedAt": "2026-11-18T17:41:39.693+08:00",
+      "note": "刚才喂了八十五毫升",
+      "updatedAt": "2026-11-18T09:48:11.357Z"
+    },
+    {
+      "id": "fee_1794999772657_036",
+      "createdAt": "2026-11-18T11:02:52.657Z",
+      "kind": "formula",
+      "amountMl": 90,
+      "happenedAt": "2026-11-18T19:02:49.593+08:00",
+      "note": "喂了，奶粉，90"
+    }
+  ]
+}

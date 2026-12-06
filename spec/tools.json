@@ -1,0 +1,325 @@
+{
+  "version": 3,
+  "updatedAt": "2026-12-03",
+  "note": "小迈工具的唯一真源。桌面版验证与云函数上线都从这里取，不得各自维护一份。时间类参数支持相对哨兵（now / now-30m / now-2h / now-1d），由宿主在落地那一刻解析成 +08:00 的 ISO 8601：模型上下文里的当前时间是会话建立时的旧值，不可用于换算。知识类工具只读，知识库是工作区 knowledge/ 下家长自维护的 Markdown。",
+  "knowledge": {
+    "dir": "knowledge",
+    "formats": [
+      ".md",
+      ".markdown",
+      ".txt"
+    ],
+    "conventions": "一篇讲一件事；frontmatter 可写 title/tags/updated；文件名以 _ 开头表示草稿，不索引；README.md 不索引。改完文件下一次检索即生效，无需重启。"
+  },
+  "tools": [
+    {
+      "name": "register_feeding",
+      "description": "登记一次喂养。用户说喂了奶、吃了辅食、喝了水都属于此类。amountMl 只能来自用户明确说出的容量，没说不填，禁止推测。如果用户没说清是母乳、配方奶还是辅食（例如只说“喂了”），先问一句，不要默认成 formula 就登记。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "happenedAt"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "breast",
+              "formula",
+              "mixed",
+              "solid",
+              "water"
+            ],
+            "description": "breast=母乳亲喂，formula=配方奶，mixed=混合，solid=辅食，water=喝水。仅当用户明确说明类型时填写；用户没说类型就不要猜、不要先登记，先提问确认。"
+          },
+          "amountMl": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500,
+            "description": "奶量或水量（毫升）。仅当用户明确给出容量时填写"
+          },
+          "durationMin": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 180,
+            "description": "亲喂时长（分钟），仅 breast 且用户说了时长时填"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "both"
+            ],
+            "description": "亲喂侧别，仅 breast 且用户说明时填"
+          },
+          "foodName": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "辅食名称，仅 solid 必填，如 米粉/南瓜泥"
+          },
+          "happenedAt": {
+            "type": "string",
+            "description": "发生时间。相对时间传 now / now-30m / now-2h / now-1d，由宿主取真实时间；只有用户说了明确钟点才写 ISO 8601 带 +08:00"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "用户额外描述，原话要点"
+          }
+        }
+      }
+    },
+    {
+      "name": "register_growth",
+      "description": "登记身高、体重、头围等生长测量值。必须同时有指标和数值。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metric",
+          "value",
+          "measuredAt"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "weight",
+              "height",
+              "head"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "kg",
+              "g",
+              "cm",
+              "mm"
+            ],
+            "description": "缺省按 metric 推断：weight→kg，height/head→cm"
+          },
+          "measuredAt": {
+            "type": "string",
+            "description": "测量时间。相对时间传 now / now-30m / now-2h / now-1d，由宿主取真实时间；明确钟点才写 ISO 8601 带 +08:00"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "register_diaper",
+      "description": "登记一次尿布/排便。性状与颜色只在用户描述时填，不填不等于正常。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "happenedAt"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pee",
+              "poop",
+              "both"
+            ]
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "yellow",
+              "green",
+              "brown",
+              "black",
+              "white",
+              "red",
+              "other"
+            ],
+            "description": "颜色，仅用户描述时填。黄/金黄/淡黄→yellow；绿/偏绿/深绿→green；褐/棕→brown；黑/柏油→black；白/灰白/陶土→white；红/血丝/带血→red；其他明说颜色→other"
+          },
+          "texture": {
+            "type": "string",
+            "enum": [
+              "watery",
+              "soft",
+              "formed",
+              "hard",
+              "mucus"
+            ],
+            "description": "性状，仅用户描述时填。稀/偏稀/有点稀/水样/拉水/不成形→watery；糊状/泥状/稠/软→soft；成形/条状/香蕉状→formed；硬/干硬/颗粒/球状/羊屎蛋→hard；黏液/有黏液→mucus"
+          },
+          "happenedAt": {
+            "type": "string",
+            "description": "发生时间。相对时间传 now / now-30m / now-2h / now-1d，由宿主取真实时间；明确钟点才写 ISO 8601 带 +08:00"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "register_diary",
+      "description": "登记一段随手记/观察（情绪、睡眠、异常表现等），不涉及具体数值时使用。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "happenedAt"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "用户原话要点，不改写不扩写"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "maxItems": 5
+          },
+          "happenedAt": {
+            "type": "string",
+            "description": "发生时间。相对时间传 now / now-30m / now-2h / now-1d，由宿主取真实时间；明确钟点才写 ISO 8601 带 +08:00"
+          }
+        }
+      }
+    },
+    {
+      "name": "query_history",
+      "description": "查询已登记记录。用户问“今天喂了几次”“这周体重多少”时使用。只能查，不得顺手补写。返回值里的 summary 是宿主算好的汇总，给建议时直接用它，不要自己累加。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "range"
+        ],
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": [
+              "today",
+              "yesterday",
+              "week",
+              "month",
+              "custom"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "description": "range=custom 时必填。起始时间，支持相对哨兵 now / now-30m / now-2h / now-1d"
+          },
+          "to": {
+            "type": "string",
+            "description": "range=custom 时必填。结束时间，支持相对哨兵 now / now-30m / now-2h / now-1d"
+          },
+          "includeDeleted": {
+            "type": "boolean",
+            "default": false,
+            "description": "为 true 时一并返回已软删除的记录及其 deletedAt"
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "feeding",
+                "growth",
+                "diaper",
+                "diary"
+              ]
+            },
+            "description": "不填表示全部"
+          }
+        }
+      }
+    },
+    {
+      "name": "update_record",
+      "description": "修改已登记的一条记录。必须先拿到 recordId（先查后改），不得凭记忆直接改。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "recordId",
+          "patch"
+        ],
+        "properties": {
+          "recordId": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object",
+            "description": "只包含要改的字段，键名与对应 register_* 工具的参数一致",
+            "additionalProperties": true
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "用户原话里的修改理由"
+          }
+        }
+      }
+    },
+    {
+      "name": "search_knowledge",
+      "description": "查育儿知识库（家长自己维护的 Markdown）。育儿知识、喂养量、睡眠、护理、辅食、发育类问题，以及要给建议之前，先用它。只查不写；用 1-3 个短关键词，不要整句粘贴。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "短关键词，空格分隔，如「2月龄 奶量」「辅食 过敏」「肠胀气 安抚」"
+          },
+          "topK": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 5,
+            "description": "返回片段数，默认 5，最多 10"
+          }
+        }
+      }
+    },
+    {
+      "name": "read_knowledge",
+      "description": "读知识库里一篇文档的全文。docId 来自 search_knowledge 的结果；只在片段摘要不够用时调用。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "docId": {
+            "type": "string",
+            "description": "搜索结果里的 docId，如 feeding/01-奶量参考"
+          },
+          "path": {
+            "type": "string",
+            "description": "也可以给相对路径，如 feeding/01-奶量参考.md"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "collection": "growth",
+  "records": [
+    {
+      "id": "gro_1794995212054_801",
+      "createdAt": "2026-11-18T09:46:52.054Z",
+      "metric": "weight",
+      "value": 7.3,
+      "unit": "kg",
+      "measuredAt": "2026-11-18T17:46:50.805+08:00",
+      "note": "体重七点三公斤"
+    }
+  ]
+}

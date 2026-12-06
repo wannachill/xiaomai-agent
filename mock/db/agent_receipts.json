@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "collection": "agent_receipts",
+  "records": [
+    {
+      "client_request_id": "corpus-c25-register_feeding",
+      "tool": "register_feeding",
+      "result": {
+        "ok": true,
+        "tool": "register_feeding",
+        "collection": "feedings",
+        "record": {
+          "id": "fee_1794969253724_952",
+          "createdAt": "2026-11-18T02:34:13.724Z",
+          "kind": "formula",
+          "amountMl": 90,
+          "note": "喂了90",
+          "happenedAt": "2026-11-18T10:34:13.660+08:00"
+        },
+        "total": 1
+      }
+    },
+    {
+      "client_request_id": "corpus-c25-register_diaper",
+      "tool": "register_diaper",
+      "result": {
+        "ok": true,
+        "tool": "register_diaper",
+        "collection": "diapers",
+        "record": {
+          "id": "dia_1794969253798_695",
+          "createdAt": "2026-11-18T02:34:13.798Z",
+          "kind": "poop",
+          "note": "还拉了一次",
+          "happenedAt": "2026-11-18T10:34:13.660+08:00"
+        },
+        "total": 1
+      }
+    },
+    {
+      "client_request_id": "a38167dcb46525d4f1082c7e9ddcd35b",
+      "tool": "register_feeding",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "register_feeding",
+        "collection": "feedings",
+        "record": {
+          "id": "fee_1794994673608_352",
+          "createdAt": "2026-11-18T09:37:53.608Z",
+          "kind": "formula",
+          "amountMl": 95,
+          "happenedAt": "2026-11-18T15:55:00+08:00",
+          "note": "刚才喂了九十五毫升"
+        },
+        "total": 2
+      }
+    },
+    {
+      "client_request_id": "48484512c63a9a56c95d8fc2f83cf65d",
+      "tool": "register_feeding",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "register_feeding",
+        "collection": "feedings",
+        "record": {
+          "id": "fee_1794994702710_025",
+          "createdAt": "2026-11-18T09:38:22.710Z",
+          "kind": "formula",
+          "amountMl": 85,
+          "happenedAt": "2026-11-18T15:55:00+08:00",
+          "note": "刚才喂了八十五毫升"
+        },
+        "total": 3
+      }
+    },
+    {
+      "client_request_id": "95d547c2c96b90bca6b5e2e2b8194a10",
+      "tool": "register_diary",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "register_diary",
+        "collection": "diary",
+        "record": {
+          "id": "dly_1794994704811_105",
+          "createdAt": "2026-11-18T09:38:24.811Z",
+          "text": "他今天下午有点闹，睡不踏实",
+          "tags": [
+            "情绪",
+            "睡眠"
+          ],
+          "happenedAt": "2026-11-18T15:00:00+08:00"
+        },
+        "total": 1
+      }
+    },
+    {
+      "client_request_id": "f7a483a67c3159e153977f307ef13fa1",
+      "tool": "register_feeding",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "register_feeding",
+        "collection": "feedings",
+        "record": {
+          "id": "fee_1794995201140_714",
+          "createdAt": "2026-11-18T09:46:41.140Z",
+          "kind": "formula",
+          "amountMl": 85,
+          "happenedAt": "2026-11-18T17:41:39.693+08:00",
+          "note": "刚才喂了八十五毫升"
+        },
+        "total": 4
+      }
+    },
+    {
+      "client_request_id": "1cb5b81f8571edc1d8255d5adefa2a56",
+      "tool": "register_growth",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "register_growth",
+        "collection": "growth",
+        "record": {
+          "id": "gro_1794995212054_801",
+          "createdAt": "2026-11-18T09:46:52.054Z",
+          "metric": "weight",
+          "value": 7.3,
+          "unit": "kg",
+          "measuredAt": "2026-11-18T17:46:50.805+08:00",
+          "note": "体重七点三公斤"
+        },
+        "total": 1
+      }
+    },
+    {
+      "client_request_id": "f70bea00af0c538c98f2cb85f18a0a3b",
+      "tool": "update_record",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "update_record",
+        "collection": "feedings",
+        "record": {
+          "id": "fee_1794995201140_714",
+          "createdAt": "2026-11-18T09:46:41.140Z",
+          "kind": "formula",
+          "amountMl": 70,
+          "happenedAt": "2026-11-18T17:41:39.693+08:00",
+          "note": "刚才喂了八十五毫升",
+          "updatedAt": "2026-11-18T09:48:11.357Z"
+        }
+      }
+    },
+    {
+      "client_request_id": "e4d245799cd152771f5966d7d84cff02",
+      "tool": "register_feeding",
+      "state": "complete",
+      "result": {
+        "ok": true,
+        "tool": "register_feeding",
+        "collection": "feedings",
+        "record": {
+          "id": "fee_1794999772657_036",
+          "createdAt": "2026-11-18T11:02:52.657Z",
+          "kind": "formula",
+          "amountMl": 90,
+          "happenedAt": "2026-11-18T19:02:49.593+08:00",
+          "note": "喂了，奶粉，90"
+        },
+        "total": 5
+      }
+    }
+  ]
+}

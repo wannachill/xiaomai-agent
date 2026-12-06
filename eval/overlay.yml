@@ -1,0 +1,59 @@
+# 小迈语料自动跑测用的 overlay。
+#
+# 只在跑测时用 `--patch eval/overlay.yml` 传入，**不写进任何 profile 的配置**，
+# 所以不会影响 desktop / web 的日常使用。
+#
+# 目的：让 headless 的 agent 与 `xiaomai` preset 等效——
+#   · 人设：headless 的 agent-instructions 会自动读工作区 AGENTS.md（与 preset persona 同源同文）
+#   · 工具：只留只读 fs、搜索、skill + 小迈的 8 个业务工具（来自 dsh-plugin-xiaomai）
+#   · 时间：补上 preset 里的 time-context
+# 禁掉编码类工具，避免模型绕开业务工具用 shell 直接写 json。
+- id: credentials
+  disabled: false
+- id: deepseek-account
+  disabled: false
+- id: authorization
+  disabled: false
+# 桌面版实际走账号路由（deepseek-account）；headless 默认是 api-key 路由，会报 MISSING_CREDENTIAL
+- id: agent-default-model
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: off
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-fs
+  config:
+    read: true
+    readImage: true
+    write: false
+    edit: false
+    applyPatch: false
+# headless 默认不带 time-context，补上，否则「刚刚 / 半小时前」没有时间基准
+- insert:
+    - id: time-context
+      name: '@deepseek-ai/dsh-time-context'

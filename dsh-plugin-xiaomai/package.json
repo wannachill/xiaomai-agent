@@ -1,0 +1,33 @@
+{
+  "name": "dsh-plugin-xiaomai",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "小迈（一迈一记）的 8 个本地工具 + 聊天流业务卡片：register_feeding / register_growth / register_diaper / register_diary / query_history / update_record / search_knowledge / read_knowledge",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
+  }
+}

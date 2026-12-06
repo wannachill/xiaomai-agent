@@ -1,0 +1,12 @@
+{
+  "name": "@local/dsh-xiaomai-preset",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "小迈：一迈一记家庭喂养助手的 agent preset —— persona + xiaomai-record skill + 只读工具与 ask_user",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
