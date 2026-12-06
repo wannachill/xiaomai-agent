@@ -291,12 +291,12 @@ allowBuilds:
 
 1. 拆成两组：`BUSINESS_TIME = happenedAt / measuredAt`（严格 `+08:00`）；`AUDIT_TIME = createdAt / deletedAt`（可解析的 ISO 8601，Z 或 `+08:00` 均可）。
 2. self-test 增加**反向断言** `auditZAccepted`：审计时间用 Z 时必须不报错。否则哪天有人"顺手统一格式"，这条误报会再回来，而且是在别人提交时炸。
-3. 补装 `.git/hooks/pre-commit`（四道检查合计 1.4 秒），并用一次真实的坏数据（`amountMl: "90"`）验证它确实以 exit 1 阻断，还原后哈希与提交前一致。
+3. 补装提交前钩子（四道检查合计 1.5 秒），并用一次真实的坏数据（`amountMl: "90"`）验证它确实以 exit 1 阻断，还原后哈希与提交前一致。脚本放在 `.githooks/pre-commit` 并入版本库——`.git/hooks/` 不随仓库分发，换个机器就静默失效；`core.hooksPath` 同样属于本机配置，新克隆必须跑一次 `node tools/setup-hooks.mjs`。
 4. `SKIP_HOOKS=1` 只允许在「只改文档/报告，不碰 `mock/db`、`knowledge/`、人设、`spec/`」时用；改这四类必须让钩子跑过——否则等同于自己把护栏关掉。
 
 **原则**：校验器要区分「人对模型说的时刻」和「机器自己写的时间戳」。全量报错先怀疑规则而不是数据：真实库里 8/8 条都"错"，概率上更可能是规则写错了。同理，**任何阻断提交的检查，必须在第一次装上去时就用真实数据跑通 0 error**，否则它只会教会大家 `--no-verify`。
 
-**出处**：2026-12-06 复核；`tools/lint-db.mjs` 的 `BUSINESS_TIME` / `AUDIT_TIME` 分组与 `auditZAccepted`；`.git/hooks/pre-commit`。
+**出处**：2026-12-06 复核；`tools/lint-db.mjs` 的 `BUSINESS_TIME` / `AUDIT_TIME` 分组与 `auditZAccepted`；`.githooks/pre-commit` 与 `tools/setup-hooks.mjs`。
 
 ---
 
