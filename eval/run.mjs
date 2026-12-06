@@ -114,6 +114,128 @@ function matchCall(hit, want) {
 }
 
 /** 判定一条用例。返回 { pass, why }。 */
+function resultByCallId(events, callId) {
+  const event = events.find(e => e.type === 'tool_result' && e.callId === callId)
+  if (!event || typeof event.result !== 'string') return null
+  try { return JSON.parse(event.result) } catch { return null }
+}
+
+function turnUsage(events) {
+  return events.filter(e => e.type === 'status' && e.usage).map(e => e.usage)
+}
+
+async function runTurns(c, workspace, options, overlay, runsDir, usedSessions) {
+  const turns = []
+  let firstSessionId
+  let firstWriteId
+  let continuityError = ''
+  let turnProcessError = ''
+
+  for (let index = 0; index < c.turns.length; index++) {
+    const turn = c.turns[index]
+    const args = ['--expose-internals', DSH_CLI, '--profile', 'headless', '--patch', overlay,
+      '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--json']
+    if (index > 0 && firstSessionId) args.push('--session-id', firstSessionId)
+    args.push(turn.text)
+
+    const outcome = await runProcess(DSH_EXE, args, workspace.cwd, options.timeoutMs,
+      { ...process.env, ELECTRON_RUN_AS_NODE: '1' })
+    const events = outcome.events
+    const session = events.find(e => e.type === 'session')
+    const calls = extractCalls(events)
+    const reply = events.filter(e => e.type === 'text').map(e => e.text).filter(Boolean).join(' ').trim()
+    const thinking = events.filter(e => e.type === 'thinking').map(e => e.text).filter(Boolean).join(' | ')
+    turnProcessError ||= processFailure(outcome)
+
+    if (index === 0) {
+      firstSessionId = session?.sessionId
+      if (!firstSessionId) continuityError = '续接失败: 第1轮没有 sessionId'
+      else if (usedSessions.has(firstSessionId)) continuityError = '续接失败: 用例复用了其他用例的 sessionId'
+      else usedSessions.add(firstSessionId)
+    } else if (!session?.sessionId || session.sessionId !== firstSessionId) {
+      continuityError ||= `续接失败: 第${index + 1}轮 sessionId 与第1轮不一致`
+    }
+
+    if (typeof session?.cwd !== 'string' || resolve(session.cwd) !== workspace.cwd) {
+      continuityError ||= `工作目录漂移: 第${index + 1}轮 session.cwd 与用例私有目录不一致`
+    }
+
+    if (index === 0) {
+      const registrationCalls = events.filter(e => e.type === 'tool_call' && e.tool.startsWith('register_'))
+      for (const call of registrationCalls) {
+        const result = resultByCallId(events, call.callId)
+        if (result?.ok === true && result.record?.id) { firstWriteId = result.record.id; break }
+      }
+      if (registrationCalls.length && !firstWriteId) {
+        continuityError ||= '续接失败: 第1轮登记调用没有返回成功记录与 recordId'
+      }
+    } else if (firstWriteId) {
+      const updates = calls.filter(call => call.tool === 'update_record')
+      if (updates.length && !updates.some(call => call.input?.recordId === firstWriteId)) {
+        continuityError ||= `续接失败: 第${index + 1}轮 update_record 未精确使用第1轮新增的 recordId`
+      }
+      const historyCalls = events.filter(e => e.type === 'tool_call' && e.tool === 'query_history')
+      const visible = historyCalls.some(call => {
+        const result = resultByCallId(events, call.callId)
+        const summaryCount = Object.values(result?.summary || {}).reduce((sum, group) =>
+          sum + (Number.isFinite(group?.count) ? group.count : 0), 0)
+        return summaryCount > 0 && result?.records?.some(record => record.id === firstWriteId)
+      })
+      if (!visible) continuityError ||= `续接失败: 第${index + 1}轮 query_history 未在结果与 summary 中看到第1轮写入`
+    }
+
+    let turnCheck = turn.check ? judge(turn.check, calls, reply) : null
+    if (turnCheck?.pass && turn.check.calls?.some(want => want.tool === 'update_record')
+      && calls.some(call => call.tool.startsWith('register_'))) {
+      turnCheck = { pass: false, why: '更新轮额外写入了新记录' }
+    }
+    turns.push({
+      text: turn.text,
+      sessionId: session?.sessionId,
+      calls,
+      reply,
+      thinking: thinking.slice(0, 300),
+      process: outcome.process,
+      usage: turnUsage(events),
+      ...(turnCheck || {}),
+    })
+
+    const suffix = `.turn${index + 1}`
+    writeFileSync(join(runsDir, c.id + suffix + '.stdout.txt'), outcome.stdout, 'utf8')
+    writeFileSync(join(runsDir, c.id + suffix + '.stderr.txt'), outcome.stderr, 'utf8')
+    writeFileSync(join(runsDir, c.id + suffix + '.jsonl'), events.map(e => JSON.stringify(e)).join('\n'), 'utf8')
+
+    if (turnProcessError || !firstSessionId || (index > 0 && session?.sessionId !== firstSessionId)) break
+  }
+
+  const last = turns.at(-1)
+  let error = continuityError || turnProcessError
+  if (!error && turns.length !== c.turns.length) error = '续接失败: 未完成全部轮次'
+  const failedTurn = turns.find(turn => turn.pass === false)
+  const verdict = error ? { pass: false, why: error }
+    : failedTurn ? { pass: false, why: `第${turns.indexOf(failedTurn) + 1}轮断言失败: ${failedTurn.why}` }
+      : judge(c.check, last?.calls || [], last?.reply || '')
+
+  return {
+    id: c.id,
+    workspace: workspace.cwd,
+    sessionId: turns[0]?.sessionId,
+    turns,
+    process: last?.process,
+    durationMs: turns.reduce((sum, turn) => sum + turn.process.durationMs, 0),
+    text: c.turns.map(turn => turn.text).join(' → '),
+    expect: c.expect,
+    check: c.check,
+    calls: last?.calls || [],
+    usedWeb: turns.some(turn => turn.calls.some(call => isWeb(call.tool))),
+    reply: last?.reply || '',
+    thinking: last?.thinking || '',
+    stderr: '',
+    error,
+    ...verdict,
+  }
+}
+
 export function judge(check, calls, reply) {
   if (!check) return { pass: null, why: '语料缺 check 字段，跳过判定' }
   const biz = calls.filter(c => isRecord(c.tool))
@@ -410,6 +532,15 @@ const results = await mapConcurrent(cases, options.jobs, async (c, i) => {
   const caseStarted = Date.now()
   try {
   const workspace = workspaces.createCase(c)
+  if (Array.isArray(c.turns)) {
+    const result = await runTurns(c, workspace, options, overlay, RUNS, usedSessions)
+    const biz = result.calls.filter(x => isRecord(x.tool) || isKnowledge(x.tool) || isWeb(x.tool)).map(x => x.tool)
+    console.log(
+      `[${String(++completed).padStart(2, '0')}/${cases.length}] ${c.id} ${result.pass ? 'PASS' : 'FAIL'}` +
+      ` | ${biz.join('+') || '无业务工具'} | ${result.why}`
+    )
+    return result
+  }
   const args = ['--expose-internals', DSH_CLI, '--profile', 'headless', '--patch', overlay,
     '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--json', c.text]
   const outcome = await runProcess(DSH_EXE, args, workspace.cwd, options.timeoutMs,
