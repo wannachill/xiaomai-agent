@@ -7,7 +7,18 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DB = join(ROOT, 'mock/db')
 const SPEC = join(ROOT, 'spec/tools.json')
-const TIME_FIELDS = new Set(['createdAt', 'happenedAt', 'measuredAt', 'deletedAt'])
+/**
+ * 时间字段分两类，规则不同：
+ * - 业务时间（happenedAt / measuredAt）：家长口述的时刻，必须带 +08:00。
+ *   带 Z 会偏 8 小时，这是踩过的坑，仍然报 error。
+ * - 审计时间（createdAt / deletedAt）：由 records.js 用 `new Date().toISOString()` 写入，
+ *   天然是 UTC 的 Z 格式。它只用于排序与溯源，不参与「几点喂的」判断，
+ *   因此只要求是可解析的 ISO 8601（Z 或 +08:00 都行）。
+ * 早期版本把 createdAt 也当业务时间要求 +08:00，导致真实库 8 条记录全报错。
+ */
+const BUSINESS_TIME = new Set(['happenedAt', 'measuredAt'])
+const AUDIT_TIME = new Set(['createdAt', 'deletedAt'])
+const TIME_FIELDS = new Set([...BUSINESS_TIME, ...AUDIT_TIME])
 
 function readContracts(specPath) {
   const spec = JSON.parse(readFileSync(specPath, 'utf8'))
@@ -21,6 +32,12 @@ function readContracts(specPath) {
 
 function isIso8(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?\+08:00$/.test(value)) return false
+  return Number.isFinite(Date.parse(value))
+}
+
+/** 审计时间：接受 Z 或 +08:00，只要能被解析。 */
+function isIsoAny(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|\+08:00)$/.test(value)) return false
   return Number.isFinite(Date.parse(value))
 }
 
@@ -62,9 +79,13 @@ function validateDb(dbDir, specPath = SPEC) {
           })
         }
       }
-      for (const field of TIME_FIELDS) {
+      for (const field of BUSINESS_TIME) {
         if (!Object.hasOwn(record, field)) continue
         if (!isIso8(record[field])) errors.push(label + ': ' + field + ' 必须是有效的 +08:00 ISO 8601 时间')
+      }
+      for (const field of AUDIT_TIME) {
+        if (!Object.hasOwn(record, field)) continue
+        if (!isIsoAny(record[field])) errors.push(label + ': ' + field + ' 必须是可解析的 ISO 8601 时间（Z 或 +08:00）')
       }
       const occurred = record.happenedAt ?? record.measuredAt
       if (typeof occurred === 'string' && Number.isFinite(Date.parse(occurred))) {
@@ -94,24 +115,27 @@ function runSelfTest() {
     const contracts = readContracts(SPEC)
     for (const contract of contracts) {
       const record = Object.fromEntries(contract.required.map(field => [field, sampleValue(field, contract.properties[field] || {})]))
-      for (const field of ['createdAt', 'id']) record[field] = field === 'createdAt' ? '2026-12-06T12:00:00+08:00' : 'sample-id'
+      // 真实库的 createdAt 由 records.js 用 toISOString() 写入，是 Z 格式，必须放行。
+      for (const field of ['createdAt', 'id']) record[field] = field === 'createdAt' ? '2026-12-06T04:00:00.000Z' : 'sample-id'
       for (const [field, schema] of Object.entries(contract.properties)) {
         if (record[field] === undefined && schema.default !== undefined) record[field] = schema.default
       }
       writeFileSync(join(dir, contract.collection + '.json'), JSON.stringify({ schemaVersion: 1, collection: contract.collection, records: [record] }))
     }
     const feedings = JSON.parse(readFileSync(join(dir, 'feedings.json'), 'utf8'))
-    feedings.records.push({ ...feedings.records[0], amountMl: '90', createdAt: '2026-12-06T04:00:00Z', kind: '__invalid_enum__' })
+    feedings.records.push({ ...feedings.records[0], amountMl: '90', happenedAt: '2026-12-06T04:00:00Z', kind: '__invalid_enum__' })
     writeFileSync(join(dir, 'feedings.json'), JSON.stringify(feedings))
     const result = validateDb(dir)
     const detected = {
       numericString: result.errors.some(line => line.includes('amountMl') && line.includes('number')),
-      utcZ: result.errors.some(line => line.includes('createdAt') && line.includes('+08:00')),
+      utcZ: result.errors.some(line => line.includes('happenedAt') && line.includes('+08:00')),
       invalidEnum: result.errors.some(line => line.includes('kind') && line.includes('enum')),
+      // 反向断言：审计时间用 Z 不该报错，否则真实库会被全量误伤。
+      auditZAccepted: !result.errors.some(line => line.includes('createdAt')),
     }
     console.log('self-test fixtures: ' + JSON.stringify(detected))
-    if (Object.values(detected).some(value => !value)) { console.error('self-test failed: expected all three invalid forms to be rejected'); return 0 }
-    console.log('self-test passed: numeric string, Z timestamp, and invalid enum were rejected; expected validator result exit=1')
+    if (Object.values(detected).some(value => !value)) { console.error('self-test failed: expected all checks to hold'); return 0 }
+    console.log('self-test passed: numeric string / business-time Z / invalid enum rejected, audit-time Z accepted; expected validator result exit=1')
     return 1
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }

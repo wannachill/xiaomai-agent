@@ -67,6 +67,7 @@
 | P35 | none 漏算联网，联网了也判 PASS | web 单独计分，net 独立分组，不复制密钥 |
 | P36 | 插件装了、Key 通了，模型仍说「没有联网工具」 | preset 的 plugins 是全量白名单，不列就没有 |
 | P37 | 凌晨跑测单条失败、白天全绿 | 时刻断言要给多候选并卡住未来时间 |
+| P38 | 数据校验器对真实库全量报错 | 审计时间（createdAt）和业务时间（happenedAt）不能用同一套格式规则 |
 
 ---
 
@@ -277,6 +278,25 @@ allowBuilds:
 **处置**：none/汇总都计入 web，forbidWeb 在只读早退前检查；mustWeb 要求成功搜索且有真实来源。人设明确无工具/失败不能编结果；默认禁网、net 分组单验，不改 providerOrder、不复制密钥。工具可见性的成因与修法见 P36。
 
 **出处**：eval/run.mjs、eval/check-web.mjs 的负向合成运行 xiaomai-eval-JwA3QY；本次 docs/run-20261205.md。桌面开关及 provider 默认顺序来自用户新版任务书 §3.1–3.3 的已核实配置与插件 dist/index.js:77/81，不冒充本轮重查桌面。
+
+---
+
+### P38 校验规则把「审计时间」当「业务时间」，护栏上线当天就堵死全部提交
+
+**症状**：`tools/lint-db.mjs` 对真实库报 **8 个 error** ——`feedings×5`、`growth`、`diapers`、`diary` 的 `createdAt` 被判定「必须是 +08:00」，而库里存的都是 `2026-11-18T02:34:13.724Z`。若把提交前钩子装上，**每一次提交都会被自己拦住**；也正是这个原因，护栏任务交付时钩子没装。
+
+**根因**：`dsh-plugin-xiaomai/records.js:42` 用 `createdAt: new Date().toISOString()` 写记录，**天生是 Z**。而规则把 `createdAt` 与 `happenedAt` / `measuredAt` 一起纳入「必须 +08:00」。这条纪律的本意是 P37 那类事故——**家长口述的业务时刻不能偏 8 小时**；`createdAt` 只用于排序与溯源，不参与「几点喂的」判断，用 Z 完全合法。规则把两类时间混成一类，等于宣布所有真实数据都是脏数据。
+
+**处置**：
+
+1. 拆成两组：`BUSINESS_TIME = happenedAt / measuredAt`（严格 `+08:00`）；`AUDIT_TIME = createdAt / deletedAt`（可解析的 ISO 8601，Z 或 `+08:00` 均可）。
+2. self-test 增加**反向断言** `auditZAccepted`：审计时间用 Z 时必须不报错。否则哪天有人"顺手统一格式"，这条误报会再回来，而且是在别人提交时炸。
+3. 补装 `.git/hooks/pre-commit`（四道检查合计 1.4 秒），并用一次真实的坏数据（`amountMl: "90"`）验证它确实以 exit 1 阻断，还原后哈希与提交前一致。
+4. `SKIP_HOOKS=1` 只允许在「只改文档/报告，不碰 `mock/db`、`knowledge/`、人设、`spec/`」时用；改这四类必须让钩子跑过——否则等同于自己把护栏关掉。
+
+**原则**：校验器要区分「人对模型说的时刻」和「机器自己写的时间戳」。全量报错先怀疑规则而不是数据：真实库里 8/8 条都"错"，概率上更可能是规则写错了。同理，**任何阻断提交的检查，必须在第一次装上去时就用真实数据跑通 0 error**，否则它只会教会大家 `--no-verify`。
+
+**出处**：2026-12-06 复核；`tools/lint-db.mjs` 的 `BUSINESS_TIME` / `AUDIT_TIME` 分组与 `auditZAccepted`；`.git/hooks/pre-commit`。
 
 ---
 
