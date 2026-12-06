@@ -1,0 +1,34 @@
+#!/bin/sh
+# 提交前护栏。放在 .githooks/ 而不是 .git/hooks/：后者不入版本库，换个机器就没了。
+# 新克隆后跑一次 `node tools/setup-hooks.mjs`（把 core.hooksPath 指到这里）。
+#
+# 只跑秒级本地检查。全量 eval（约 80 秒）刻意不放在这里——
+# 慢钩子换来的不是纪律，而是 `git commit --no-verify`。
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if [ "${SKIP_HOOKS:-}" = "1" ]; then
+  echo "[pre-commit] SKIP_HOOKS=1，跳过检查（仅限只改文档/报告、不碰 db/knowledge/人设/spec 的提交，见 docs/pitfalls.md P38）"
+  exit 0
+fi
+
+fail() {
+  echo "[pre-commit] 失败：$1" >&2
+  exit 1
+}
+
+node tools/lint-db.mjs || fail "mock/db 校验未通过"
+node tools/lint-knowledge.mjs knowledge >/dev/null || {
+  node tools/lint-knowledge.mjs knowledge
+  fail "知识库 lint 未通过"
+}
+contract_out=$(node tools/check-contract.mjs --self-test 2>&1) || {
+  echo "$contract_out"
+  fail "工具契约与 spec 不一致"
+}
+node tools/sync-persona.mjs --check >/dev/null || {
+  node tools/sync-persona.mjs --check
+  fail "人设与 AGENTS.md 未同步"
+}
+
+echo "[pre-commit] 通过：db / knowledge / contract / persona"

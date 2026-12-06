@@ -44,6 +44,18 @@
 
 desktop 配置由 Electron 管理，CLI 的 web/headless 是不同 profile；核查方法见[踩坑录 P31](docs/pitfalls.md#p31-桌面版配置---dump-config-看不到)，不要用 web 的 dump 冒充 desktop 生效证明。
 
+### 提交前钩子（clone 后必做一次）
+
+钩子脚本入库在 `.githooks/pre-commit`，但 `core.hooksPath` 属于**本机 git 配置、不随仓库分发**，所以新克隆必须执行一次：
+
+```bash
+node tools/setup-hooks.mjs
+```
+
+它会设置 `core.hooksPath=.githooks`，并立刻试跑一遍钩子。串联四道检查、约 1.5 秒：`lint-db`（真实库必须 0 error）→ `lint-knowledge` → `check-contract --self-test` → `sync-persona --check`。**全量 `eval/run.mjs` 刻意不进钩子**（约 80 秒，慢钩子只会换来 `--no-verify`）。
+
+跳过：`SKIP_HOOKS=1 git commit ...`，仅限「只改文档/报告、不碰 `mock/db`、`knowledge/`、人设、`spec/`」的提交，理由见[踩坑录 P38](docs/pitfalls.md#p38-校验规则把审计时间当业务时间护栏上线当天就堵死全部提交)。
+
 ## 联网兜底
 
 能力分为 **8 个本地工具 + dsh 提供的 web_search / web_fetch**，网络后端由已安装的 provider 提供，不在小迈插件重复注册。知识库优先，命中就不联网；仅未收录、会变的信息、明确最新或明显过期时兜底，医疗禁区仍优先，网络来源单独标注。完整纪律见 AGENTS.md。
