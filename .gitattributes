@@ -1,0 +1,5 @@
+# 所有文件按字节保存，不做换行转换。
+# 原因：tools/sync-sources.mjs 用 `join('\n')` 逐行比对 AGENTS.md 与人设块，
+# 一旦检出时把 LF 转成 CRLF，比对就会因行尾 \r 而失败，
+# 表现为「人设未同步」，进而让 pre-commit 钩子拦住每一次提交。
+* -text
