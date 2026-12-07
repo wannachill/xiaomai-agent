@@ -21,7 +21,10 @@
           <div class="nav-title">小迈</div>
           <div class="nav-sub">一迈一记 · 家庭喂养助手</div>
         </div>
-        <button class="nav-btn" id="newChat" title="开始新对话">新对话</button>
+        <div class="nav-actions">
+          <button class="nav-btn ghost" id="historyBtn" title="查看历史对话">历史</button>
+          <button class="nav-btn" id="newChat" title="开始新对话">新对话</button>
+        </div>
       </header>
 
       <main class="chat" id="list" aria-live="polite">
@@ -45,6 +48,17 @@
           </svg>
         </button>
       </footer>
+
+      <!-- 历史对话：从底部滑出的半屏抽屉（小程序 bottom sheet 的常规做法） -->
+      <div class="sheet-mask" id="sheetMask" hidden>
+        <div class="sheet" role="dialog" aria-modal="true" aria-label="历史对话">
+          <div class="sheet-head">
+            <span class="sheet-title">历史对话</span>
+            <button class="sheet-close" id="sheetClose">关闭</button>
+          </div>
+          <div class="sheet-list" id="historyList"></div>
+        </div>
+      </div>
     </div>
   </div>
   <script src="./app.js"></script>

@@ -70,6 +70,8 @@
 | P38 | 数据校验器对真实库全量报错 | 审计时间（createdAt）和业务时间（happenedAt）不能用同一套格式规则 |
 | P39 | 答案开头播报「知识库里没有」 | 改对外话术，保留硬指标与来源约束 |
 | P40 | `web_search` / `web_fetch` 结果被当作 JSON | 按工具分派解析，eval 与 BFF 共用解析器 |
+| P41 | 记录卡片显示「已记下 · poop」 | 枚举属于契约，文案在显示层按工具翻译 |
+| P42 | 页面按钮全部失灵、点击无反应 | 带 `display` 的类要补 `[hidden]` 规则，否则透明层常驻吃点击 |
 
 ---
 
@@ -315,6 +317,22 @@ allowBuilds:
 **处置**：按工具名分派解析；联网来源解析集中在 `lib/web-sources.mjs`，由 `eval` 与 BFF 共用。BFF 用 `callId → tool` 映射识别结果，并通过 `sources` SSE 事件发送去重后的完整来源列表。
 
 **出处**：2026-12-06 本轮 `lib/web-sources.mjs`、`eval/run.mjs`、`app/server.mjs`；`docs/run-20261206.md`「页面来源」一节。
+
+### P41 工具契约里的枚举直接当文案显示
+
+**症状与根因**：记录卡片上出现 `已记下 · poop`。卡片渲染直接用了 `record.kind`，而 `kind` 是给模型和存储用的内部枚举（`pee` / `poop` / `both`），文案层没有做翻译。
+
+**处置**：BFF 只搬字段、不写文案；枚举翻译放在前端按工具分派的映射表里（`FEED_KIND` / `DIAPER_KIND` / `DIAPER_COLOR` / `DIAPER_TEXTURE` / `GROWTH_METRIC`）。四类 `register_*` 的 `kind` 语义不同，不能共用一张表——`register_feeding` 是 `formula/breast`，`register_diaper` 是 `pee/poop/both`。
+
+**出处**：2026-12-07 这一轮 `app/server.mjs` 的 `cardFrom`、`app/web/app.js` 的 `cardView`。
+
+### P42 `[hidden]` 被作者样式盖掉，透明遮罩吃掉整页点击
+
+**症状与根因**：历史抽屉写完后点「历史」没反应，所有按钮都像失灵。`.sheet-mask` 写了 `display: flex`，其优先级高于浏览器默认的 `[hidden] { display: none }`（作者样式整体压过 UA 样式，与选择器权重无关），于是这层 `hidden` 的遮罩从页面加载起就铺满整屏，背景透明看不见，却把所有点击拦在自己身上。
+
+**处置**：给 `[hidden]` 补一条显式规则 `.sheet-mask[hidden] { display: none }`。凡是「用 `hidden` 属性控制显隐、又给同一个类写了 `display`」的地方都要这么补。
+
+**出处**：2026-12-07 `app/web/style.css`；现象为「历史按钮无响应」。
 
 ---
 

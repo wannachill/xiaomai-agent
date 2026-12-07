@@ -17,12 +17,15 @@
  */
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
 import { mergeSources, parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
+import * as localAsr from '../lib/local-asr.mjs'
+import * as history from '../lib/history.mjs'
 
 const APP = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(APP, '..')
@@ -42,12 +45,13 @@ const DSH_CLI = process.env.DSH_CLI ||
 const TURN_TIMEOUT_MS = Number(process.env.TURN_TIMEOUT_MS || 180000)
 const CHAT_PATCH = process.env.CHAT_PATCH || join(APP, 'overlay.yml')
 
-/* ---- 语音转写：只做转发，不在本机跑模型 ----
- * 为什么不在本机跑：SenseVoice 的 onnx 是 894MB，本机代理实测 10–20KB/s（二十小时级），
- * Chrome 自带的 webkitSpeechRecognition 走 Google 语音服务，直连与代理都超时。
- * 所以这里留一个 OpenAI 兼容的 /audio/transcriptions 转发：国内多数服务商（硅基流动、
- * 阿里百炼兼容模式等）都是这个形状，填 ASR_URL + ASR_KEY 即可，换供应商不用改代码。
- * 没配就明确返回 501，不许让页面假装听懂了。
+/* ---- 语音转写：本地优先，云端可选 ----
+ * 默认走本机 SenseVoice（lib/local-asr.mjs）：模型与 dsh 的语音输入插件共用一份
+ * （~/.dsh/speech-to-text/sensevoice/models），运行时用 dsh 自带的 sherpa-onnx，
+ * 不花钱、不联网、录音不出本机。
+ * 若显式给了 ASR_URL，则改走 OpenAI 兼容的 /audio/transcriptions（硅基流动、
+ * 阿里百炼兼容模式等都是这个形状），用于模型未就绪或想换更强模型的场景。
+ * 两条都不可用时明确返回 501，不许让页面假装听懂了。
  */
 const ASR_URL = process.env.ASR_URL || ''
 const ASR_KEY = process.env.ASR_KEY || ''
@@ -93,6 +97,10 @@ function send (res, payload) {
 }
 
 /** 从 tool_result 的 JSON 字符串里认出"写入成功"，翻成一张卡片。 */
+/**
+ * 卡片只搬字段，不做文案。
+ * 枚举翻译放在前端（DIAPER_KIND 等映射表），否则「poop」这种内部枚举值会漏到家长眼前。
+ */
 function cardFrom (tool, resultText) {
   if (typeof resultText !== 'string' || !tool?.startsWith('register_')) return null
   let data
@@ -107,6 +115,11 @@ function cardFrom (tool, resultText) {
       at: r.happenedAt || r.measuredAt || r.createdAt || '',
       kind: r.kind || '',
       amountMl: typeof r.amountMl === 'number' ? r.amountMl : null,
+      color: r.color || '',
+      texture: r.texture || '',
+      metric: r.metric || '',
+      value: typeof r.value === 'number' ? r.value : null,
+      unit: r.unit || '',
       note: r.note || r.text || '',
     },
   }
@@ -146,6 +159,8 @@ async function runTurn ({ text, sessionId, res, onChild }) {
   const callTools = new Map()
   let webSourceList = []
   let sourceLimitWarned = false
+  const cards = []       // 存进历史展柜用；只是渲染数据的副本，不影响 SSE
+  let errorText = ''
 
   child.stderr.on('data', chunk => { stderr += decoder.write(chunk) })
 
@@ -182,7 +197,7 @@ async function runTurn ({ text, sessionId, res, onChild }) {
           ok: event.status === 'completed',
         })
         const card = cardFrom(tool, event.result)
-        if (card) send(res, card)
+        if (card) { cards.push(card.card); send(res, card) }
         const sources = webSourcesFrom(tool, event.result)
         if (sources.length) {
           const merged = mergeSources(webSourceList, sources)
@@ -201,9 +216,10 @@ async function runTurn ({ text, sessionId, res, onChild }) {
         const failure = event.reason?.kind === 'error' ? event.reason.error : null
         if (failure) {
           // 引擎"正常退出"但模型那一侧报错，必须当错误展示，不能假装这轮说完了。
+          errorText = failure.message || '模型调用失败'
           send(res, {
             type: 'error',
-            message: failure.message || '模型调用失败',
+            message: errorText,
             detail: stderr.split('\n').filter(line => /error|Error|失败/.test(line)).slice(-2).join('\n'),
           })
           return
@@ -213,6 +229,12 @@ async function runTurn ({ text, sessionId, res, onChild }) {
           sessionId: event.sessionId || finalSessionId,
           usage,
           totalTokens: usage?.totalTokens ?? null,
+        })
+        // 历史只存展示过的东西：用户那句、助手那段、卡片、来源。
+        saveTurn({
+          sessionId: event.sessionId || finalSessionId,
+          text,
+          assistant: { text: finalText, cards, sources: webSourceList },
         })
       }
     }
@@ -309,17 +331,25 @@ function json (res, code, payload) {
   res.end(JSON.stringify(payload))
 }
 
+/** 历史写入失败不能影响这轮回复——最坏情况只是这一轮没进展柜。 */
+function saveTurn ({ sessionId, text, assistant }) {
+  if (!sessionId) return
+  history.appendTurn({ sessionId, userText: text, assistant })
+    .catch(error => console.warn('[history] 写入失败：' + error.message))
+}
+
 /**
- * 语音 → 文字。只转发给 OpenAI 兼容的转写接口，不在这里跑模型。
- * 客户端上传什么格式都行（webm/opus、wav、mp4），转写服务自己会解。
+ * 语音 → 文字。默认本机识别；显式配置 ASR_URL 时改走云端（OpenAI 兼容形状）。
+ * 客户端上传什么格式都行（webm/opus、wav、mp4），本机路径靠 ffmpeg 解码。
  */
 async function handleAsr (req, res) {
-  if (!ASR_URL) {
+  const local = localAsr.availability()
+  if (!ASR_URL && !local.ok) {
     return json(res, 501, {
       ok: false,
-      reason: '未配置语音识别',
-      hint: '本机没有可用的识别后端（模型 894MB、Chrome 自带识别走 Google 直连不通）。' +
-        '接一家国内云 ASR 即可：ASR_URL + ASR_KEY 两个环境变量，接口按 OpenAI /audio/transcriptions 形状。',
+      reason: '没有可用的语音识别后端',
+      hint: '本机模型未就绪（' + local.detail + '）。' +
+        '也可以在启动时给 ASR_URL + ASR_KEY，改走云端。',
     })
   }
 
@@ -332,8 +362,32 @@ async function handleAsr (req, res) {
   if (!audio.length) return json(res, 400, { ok: false, reason: '收到的录音是空的' })
 
   const type = String(req.headers['content-type'] || 'audio/webm').split(';')[0]
+  const ext = /wav/.test(type) ? 'wav' : /mp4|aac|m4a/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm'
+
+  if (!ASR_URL) {
+    const dir = await mkdtemp(join(tmpdir(), 'xiaomai-asr-'))
+    const file = join(dir, 'voice.' + ext)
+    try {
+      await writeFile(file, audio)
+      const out = await localAsr.transcribe(file)
+      if (!out.text) return json(res, 200, { ok: false, reason: '这段没听清，再说一次？', engine: 'local' })
+      return json(res, 200, {
+        ok: true,
+        text: out.text,
+        engine: 'local',
+        ms: out.ms,
+        loadMs: out.loadMs,
+        durationSec: out.durationSec,
+      })
+    } catch (error) {
+      return json(res, 500, { ok: false, reason: '本机识别失败：' + error.message, code: error.code })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
   const form = new FormData()
-  form.append('file', new Blob([audio], { type }), 'voice.' + (type.includes('wav') ? 'wav' : 'webm'))
+  form.append('file', new Blob([audio], { type }), 'voice.' + ext)
   form.append('model', ASR_MODEL)
   form.append('language', 'zh')
 
@@ -354,7 +408,7 @@ async function handleAsr (req, res) {
     }
     const text = String(payload?.text || '').trim()
     if (!text) return json(res, 502, { ok: false, reason: '转写服务没有返回文字' })
-    return json(res, 200, { ok: true, text })
+    return json(res, 200, { ok: true, text, engine: 'remote' })
   } catch (error) {
     return json(res, 502, { ok: false, reason: '连不上转写服务：' + error.message })
   }
@@ -384,14 +438,33 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'))
   if (req.method === 'POST' && url.pathname === '/api/chat') return handleChat(req, res)
   if (req.method === 'POST' && url.pathname === '/api/asr') return handleAsr(req, res)
+
+  if (req.method === 'GET' && url.pathname === '/api/sessions') {
+    return json(res, 200, { ok: true, items: await history.listSessions() })
+  }
+  const sessionMatch = url.pathname.match(/^\/api\/sessions\/([A-Za-z0-9_-]+)$/)
+  if (sessionMatch) {
+    const id = sessionMatch[1]
+    if (req.method === 'GET') {
+      const doc = await history.getSession(id)
+      return doc ? json(res, 200, { ok: true, session: doc }) : json(res, 404, { ok: false, reason: '没有这个会话' })
+    }
+    if (req.method === 'DELETE') {
+      const removed = await history.deleteSession(id)
+      return json(res, removed ? 200 : 404, { ok: removed })
+    }
+  }
   if (url.pathname === '/api/health') {
+    const asr = localAsr.availability()
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify({
       ok: existsSync(DSH_EXE) && existsSync(join(ROOT, 'mock/db')),
       engine: DSH_EXE,
       engineExists: existsSync(DSH_EXE),
       cwd: ROOT,
-      asr: ASR_URL ? 'configured' : 'missing',
+      asr: ASR_URL ? 'remote' : asr.ok ? 'local' : 'missing',
+      asrLocal: asr.ok ? { model: asr.model, threads: asr.threads } : asr.reason,
+      asrRemote: ASR_URL ? ASR_URL.replace(/\/[^/]*$/, '/…') : null,
     }))
     return
   }

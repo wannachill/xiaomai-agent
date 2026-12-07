@@ -6,6 +6,9 @@
 app/web/            小程序样式的 H5（index.html + app.js + style.css）
 app/server.mjs      BFF：一句话 → 一次 dsh headless 调用 → SSE 事件流
 app/overlay.yml     运行时 overlay：切账号模型路由、关编码工具、开联网兜底
+app/vendor/         从本机 dsh 抽出的 sherpa-onnx 运行时（gitignore，setup-asr.mjs 生成）
+lib/local-asr.mjs   本地语音识别：ffmpeg 解码 → SenseVoice → 文本
+tools/setup-asr.mjs 抽取 sherpa-onnx 运行时（一次性）
 ```
 
 ## 跑起来
@@ -52,6 +55,33 @@ node app/server.mjs --port 9000
 | `done` | 收尾，展示来源标签 |
 | `error` | 红色气泡，带上引擎原因 |
 
+## 历史对话
+
+右上角「历史」打开底部抽屉，列出最近会话（标题取第一句、更新时间、轮数、助手第一段回复的摘要），点一条即回放；左侧「删除」按两次确认。
+
+**存的是「渲染过的东西」，不解析 dsh 的 session 日志**：
+
+```
+app/data/sessions/<sessionId>.json   # {id, title, createdAt, updatedAt, messages[]}
+```
+
+`messages` 里每条都是页面能直接画出来的单元：用户的原文、助手的正文、当时的卡片、当时的联网来源。理由有两条——dsh 的会话是 zstd 压缩的事件流（`session.v4.jsonl.zstd`），读它等于把页面绑死在引擎内部格式上（v4→v5 就整片读不出来）；而页面要的本来就只有这四样东西。对话上下文仍由 dsh 按 `sessionId` 维护，这里只是展柜，最多保留最近 200 个会话。
+
+接口：`GET /api/sessions`、`GET /api/sessions/<id>`、`DELETE /api/sessions/<id>`。`app/data/` 已在 `.gitignore` 里。
+
+## 记录卡片的文案
+
+BFF 只搬字段，枚举翻译在前端 `app/web/app.js` 的 `cardView()`：
+
+| 工具 | 标题 | 主行 |
+|---|---|---|
+| `register_feeding` | 配方奶 / 母乳 / 混合喂养 / 辅食 / 水 | 毫升数 |
+| `register_diaper` | 小便 / 大便 / 大小便 | 颜色 · 性状（黄色 · 稀） |
+| `register_growth` | 体重 / 身长 / 头围 | 数值 + 单位 |
+| `register_diary` | 随手记 | 原文 |
+
+`poop`、`watery` 这些是工具契约里的内部值，绝不能出现在家长眼前（见 `docs/pitfalls.md` P41）。大小便卡片有结构化主行时不再重复模型给的 note——那句话基本是同一件事的复述。
+
 ## 样式怎么改（等「一迈一记」原样式进来）
 
 视觉决定全部收在 `app/web/style.css` 顶部 `:root` 的变量里：`--brand`、`--bg`、`--surface`、`--text`、`--line`、`--radius`、`--pad`、`--font`。换色换圆角只改变量；卡片结构在 `.card` 那一段，按小程序原卡片替换即可。
@@ -62,37 +92,52 @@ node app/server.mjs --port 9000
 
 页面右下角有麦克风：点一下开始录音，说完再点一下，转成文字后自动发送。最长 30 秒，超时自动停。
 
-识别**不在本机跑，也不在浏览器里跑**，BFF 只做转发：
+识别**默认在本机跑**（SenseVoice-Small，CPU 离线），不花钱、不联网、录音不出本机：
 
 ```bash
-ASR_URL=https://api.siliconflow.cn/v1/audio/transcriptions \
-ASR_KEY=sk-xxx \
-node app/server.mjs
+node tools/setup-asr.mjs    # 从本机 dsh 抽出 sherpa-onnx 运行时到 app/vendor（22MB，一次性）
+node app/server.mjs         # /api/health 里 asr 应为 "local"
 ```
 
-- 接口形状按 OpenAI 兼容的 `/audio/transcriptions`（表单字段 `file` + `model` + `language=zh`，返回 `{ "text": "…" }`）。国内多数服务商都提供兼容入口，换一家只改 `ASR_URL`，前端与 `server.mjs` 一行不用动。
-- `ASR_MODEL` 默认 `whisper-1`，按供应商要求改。
-- 没配 `ASR_URL` 时 `/api/asr` 返回 501 并在页面弹一条说明，不会假装听懂了。`/api/health` 有 `asr: "configured" | "missing"`。
+模型和 dsh 的语音输入插件**共用一份**，位置固定：
+
+```
+~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx/model.int8.onnx   # 229MB
+~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx/tokens.txt        # 316KB
+~/.dsh/speech-to-text/sensevoice/models/silero/silero_vad.onnx            # 1.8MB
+```
+
+用 `ASR_MODEL_DIR` 可以换目录；用 `ASR_THREADS` 调 CPU 线程（默认 2）。
+
+想换更强的云模型，就显式给 `ASR_URL`，此时**优先走云端**、本机模型不再参与：
+
+```bash
+ASR_URL=https://api.siliconflow.cn/v1/audio/transcriptions ASR_KEY=sk-xxx node app/server.mjs
+```
+
+- 云端接口形状按 OpenAI 兼容的 `/audio/transcriptions`（表单 `file` + `model` + `language=zh`，返回 `{ "text": "…" }`）。`ASR_MODEL` 默认 `whisper-1`。
+- 两条都不可用时 `/api/asr` 返回 501 并在页面弹一条说明，不会假装听懂了。`/api/health` 的 `asr` 取值是 `local` / `remote` / `missing`。
+
+音频链路：浏览器 `MediaRecorder`（webm/opus 或 mp4/aac）→ BFF 落临时文件 → `ffmpeg` 解成 16kHz 单声道 float32 → sherpa-onnx → 文本 → 直接发出。所以**本机需要 ffmpeg 在 PATH 里**。
 
 为什么没走两条更省事的路（都实测过）：
 
 - **浏览器自带 `webkitSpeechRecognition`**：Chrome 138 里 API 存在、安全上下文也满足，但它走 Google 语音服务，本机直连与代理均超时（`curl https://www.google.com` → 000）。在国内等于不可用。
-- **本地 SenseVoice**：dsh 已经带了 `sherpa-onnx-node` 和 sensevoice 插件，模型目录 `~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx` 是空的；`model.onnx` 有 **894MB**，本机代理实测 10–20KB/s，二十小时级，不可行。
+- **`model.onnx`（fp32）**：937MB，本机代理实测十几 KB/s，二十小时级。插件默认的 `int8` 只有 239MB，实测 177–250KB/s，约 15–20 分钟——这才是可行路径。
 
-链路自测（不花钱、不需要麦克风）：`tools/mock-asr.mjs` 起一个假的转写服务，`ASR_URL=http://127.0.0.1:8799/api/asr node app/server.mjs --port 8788`，然后
+不花钱的自测（不需要麦克风，用 ffmpeg 合成一段英语语音）：
 
 ```bash
-ffmpeg -f lavfi -i "sine=frequency=440:duration=1" -ar 16000 -ac 1 -y /tmp/voice.wav
-curl -X POST http://127.0.0.1:8788/api/asr -H 'Content-Type: audio/wav' --data-binary @/tmp/voice.wav
-# → {"ok":true,"text":"刚喂了90毫升奶粉"}
+ffmpeg -f lavfi -i "flite=text='hello baby today I fed ninety milliliters':voice=slt" -ar 16000 -ac 1 -y /tmp/t.wav
+curl -X POST http://127.0.0.1:8787/api/asr -H 'Content-Type: audio/wav' --data-binary @/tmp/t.wav
 ```
 
 **真机注意**：局域网 `http://192.168.x.x:8787` 不是安全上下文，浏览器不给麦克风权限，页面会直接提示要 https。要么用 `127.0.0.1` 在本机试，要么给 BFF 加证书。
 
 ## 还没做的
 
-- **会话列表**：现在只有「新对话」，没有历史会话索引（dsh 把会话存在 `~/.dsh/sessions`，要自己建索引才能列出来）。
-- **记录卡片只做了喂养/尿布口径**：生长、随手记目前落到「已写入记录」。
+- **历史没有搜索和重命名**：抽屉只有列表 + 删除，标题固定取第一句，不能改。
+- **历史与引擎会分叉**：清掉 `app/data/sessions` 后，那个 `sessionId` 在 dsh 侧仍然存在，只是页面看不见了。
 - **真机访问要 https** 才能进微信小程序 webview；H5 阶段用局域网 IP 即可。
 - **数据层仍是 `mock/db`**：要接「一迈一记」真实后端，替换的是 `mock/tools.mjs` 的读写实现，工具契约不用动。
 

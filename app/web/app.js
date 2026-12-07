@@ -2,16 +2,28 @@
    和后端只约定了 SSE 事件：session / thinking / tool / tool_result / text / card / sources / done / error */
 
 const listEl = document.getElementById('list')
-const hintEl = document.getElementById('hint')
+let hintEl = document.getElementById('hint')
 const inputEl = document.getElementById('input')
 const sendEl = document.getElementById('send')
 const newChatEl = document.getElementById('newChat')
 const micEl = document.getElementById('mic')
+const historyBtn = document.getElementById('historyBtn')
+const sheetMask = document.getElementById('sheetMask')
+const sheetList = document.getElementById('historyList')
+const sheetClose = document.getElementById('sheetClose')
 
 const SESSION_KEY = 'xiaomai.sessionId'
+const HINT_HTML = '记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「三个月该练趴还是翻身」。'
 
 let sessionId = localStorage.getItem(SESSION_KEY) || null
 let busy = false
+
+/** 清空列表回到「空白新会话」。hint 是节点不是模板，重建后必须换引用，否则下次 addUser 移除的是旧节点。 */
+function resetList (showHint = true) {
+  listEl.innerHTML = '<div class="dayline"><span>今天</span></div>' +
+    (showHint ? '<div class="hint" id="hint">' + HINT_HTML + '</div>' : '')
+  hintEl = document.getElementById('hint')
+}
 
 /* ---------------- 工具函数 ---------------- */
 
@@ -34,7 +46,13 @@ function timeLabel (iso) {
   return hh + ':' + mm
 }
 
-const KIND_LABEL = { formula: '配方奶', breast: '母乳', mixed: '混合喂养', solid: '辅食', water: '水' }
+/* 工具契约里的枚举 → 家长看得懂的中文。四个 register_* 各有一套，不能共用一张表：
+   register_feeding 的 kind 是 formula/breast，register_diaper 的 kind 是 pee/poop/both。 */
+const FEED_KIND = { formula: '配方奶', breast: '母乳', mixed: '混合喂养', solid: '辅食', water: '水' }
+const DIAPER_KIND = { pee: '小便', poop: '大便', both: '大小便' }
+const DIAPER_COLOR = { yellow: '黄色', green: '绿色', brown: '褐色', black: '黑色', white: '灰白', red: '带血', other: '其他颜色' }
+const DIAPER_TEXTURE = { watery: '稀', soft: '糊状', formed: '成形', hard: '干硬', mucus: '带黏液' }
+const GROWTH_METRIC = { weight: '体重', height: '身长', head: '头围' }
 
 /** 从回复里把「（来源：a.md、b.md）」抽出来，正文里不重复展示。 */
 function splitSources (text) {
@@ -65,6 +83,18 @@ function newBotTurn () {
   listEl.appendChild(row)
   scrollToEnd()
   return { bubble, progress, text, extras, raw: '', typed: 0, timer: null, refs: [] }
+}
+
+/** 回放历史用：同样的气泡结构，但没有进度行，也不做逐字动画。 */
+function staticBotTurn () {
+  const row = el('div', 'row bot')
+  const bubble = el('div', 'bubble')
+  const text = el('div', 'text')
+  const extras = el('div', 'extras')
+  bubble.append(text, extras)
+  row.appendChild(bubble)
+  listEl.appendChild(row)
+  return { bubble, progress: null, text, extras, raw: '', typed: 0, timer: null, refs: [] }
 }
 
 function setProgress (turn, label) {
@@ -168,22 +198,56 @@ function renderRefs (turn) {
   scrollToEnd()
 }
 
+/** 卡片文案：【标题】右上角时间，【主行】大号数值或性状，【说明】下面一行小字。
+ *  枚举一律在这里翻成中文——「poop」是工具契约里的内部值，不该出现在家长眼前。 */
+function cardView (card) {
+  const isDiaper = card.tool === 'register_diaper'
+  const isGrowth = card.tool === 'register_growth'
+  const title = isDiaper
+    ? (DIAPER_KIND[card.kind] || '大小便')
+    : isGrowth
+      ? (GROWTH_METRIC[card.metric] || '生长')
+      : (FEED_KIND[card.kind] || (card.tool === 'register_diary' ? '随手记' : '记录'))
+
+  let num = null
+  let unit = ''
+  let traits = ''
+  if (isGrowth && card.value !== null) {
+    num = String(card.value)
+    unit = card.unit || (card.metric === 'weight' ? 'kg' : 'cm')
+  } else if (card.amountMl !== null) {
+    num = String(card.amountMl)
+    unit = 'ml'
+  } else if (isDiaper) {
+    traits = [DIAPER_COLOR[card.color], DIAPER_TEXTURE[card.texture]].filter(Boolean).join(' · ')
+  }
+
+  // 大小便已经有结构化的「颜色 · 性状」，模型给的 note 基本是同一句话的复述
+  // （「家长说粑粑有点稀」），再显示一遍只会显得啰嗦。其余三类没有结构化主行，note 保留。
+  const note = isDiaper && traits ? '' : card.note
+  return { title, num, unit, traits, note }
+}
+
 function addCard (turn, card) {
+  const view = cardView(card)
   const wrap = el('div', 'card')
   const top = el('div', 'card-top')
-  top.appendChild(el('span', '', '已记下 · ' + (KIND_LABEL[card.kind] || card.kind || '记录')))
+  top.appendChild(el('span', '', '已记下 · ' + view.title))
   top.appendChild(el('span', '', timeLabel(card.at)))
   wrap.appendChild(top)
 
-  const main = el('div', 'card-main')
-  if (card.amountMl !== null) {
-    main.appendChild(el('span', 'card-num', String(card.amountMl)))
-    main.appendChild(el('span', 'card-unit', 'ml'))
-  } else {
-    main.appendChild(el('span', 'card-note', '已写入记录'))
+  if (view.num !== null) {
+    const main = el('div', 'card-main')
+    main.append(el('span', 'card-num', view.num), el('span', 'card-unit', view.unit))
+    wrap.appendChild(main)
+  } else if (view.traits) {
+    const main = el('div', 'card-main')
+    main.appendChild(el('span', 'card-trait', view.traits))
+    wrap.appendChild(main)
   }
-  wrap.appendChild(main)
-  if (card.note) wrap.appendChild(el('div', 'card-note', card.note))
+
+  if (view.note) wrap.appendChild(el('div', 'card-note', view.note))
+  else if (view.num === null && !view.traits) wrap.appendChild(el('div', 'card-note', '已写入记录'))
 
   turn.extras.appendChild(wrap)
   scrollToEnd()
@@ -315,17 +379,133 @@ inputEl.addEventListener('input', () => {
 newChatEl.addEventListener('click', () => {
   localStorage.removeItem(SESSION_KEY)
   sessionId = null
-  listEl.innerHTML = '<div class="dayline"><span>今天</span></div>'
-  listEl.appendChild(hintEl)
-  hintEl.style.display = ''
+  resetList(true)
   inputEl.focus()
 })
+
+/* ---------------- 历史对话 ---------------- */
+
+function timeAgo (iso) {
+  const then = Date.parse(iso)
+  if (!Number.isFinite(then)) return ''
+  const minutes = Math.round((Date.now() - then) / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return minutes + ' 分钟前'
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return hours + ' 小时前'
+  const days = Math.round(hours / 24)
+  return days < 30 ? days + ' 天前' : new Date(then).toLocaleDateString('zh-CN')
+}
+
+function openSheet () {
+  sheetMask.hidden = false
+  requestAnimationFrame(() => sheetMask.classList.add('show'))
+}
+
+function closeSheet () {
+  sheetMask.classList.remove('show')
+  setTimeout(() => { sheetMask.hidden = true }, 180)
+}
+
+async function showHistory () {
+  openSheet()
+  sheetList.innerHTML = '<div class="sheet-empty">读取中…</div>'
+  try {
+    const response = await fetch('./api/sessions')
+    const payload = await response.json()
+    const items = payload?.items || []
+    if (!items.length) {
+      sheetList.innerHTML = '<div class="sheet-empty">还没有历史对话。<br>聊几句就会出现。</div>'
+      return
+    }
+    sheetList.textContent = ''
+    items.forEach(item => {
+      const row = el('div', 'hist')
+      row.dataset.id = item.id
+
+      const main = el('button', 'hist-main')
+      main.append(
+        el('span', 'hist-title', item.title || '（无标题）'),
+        el('span', 'hist-sub', timeAgo(item.updatedAt) + ' · ' + item.turns + ' 轮' +
+          (item.preview ? ' · ' + item.preview : '')),
+      )
+      main.addEventListener('click', () => openSession(item.id))
+
+      const del = el('button', 'hist-del', '删除')
+      del.addEventListener('click', async event => {
+        event.stopPropagation()
+        if (del.dataset.armed !== '1') {
+          del.dataset.armed = '1'
+          del.textContent = '确认'
+          del.classList.add('armed')
+          setTimeout(() => {
+            if (del.dataset.armed !== '1') return
+            del.dataset.armed = '0'
+            del.textContent = '删除'
+            del.classList.remove('armed')
+          }, 2600)
+          return
+        }
+        await fetch('./api/sessions/' + item.id, { method: 'DELETE' })
+        row.remove()
+        if (sessionId === item.id) {
+          // 正在看的这条被删了：留在原地但清掉指针，免得下一句续到不存在的会话上
+          localStorage.removeItem(SESSION_KEY)
+          sessionId = null
+        }
+        if (!sheetList.childElementCount) sheetList.innerHTML = '<div class="sheet-empty">还没有历史对话。</div>'
+      })
+
+      row.append(main, del)
+      sheetList.appendChild(row)
+    })
+  } catch (error) {
+    sheetList.innerHTML = '<div class="sheet-empty">读不到历史：' + error.message + '</div>'
+  }
+}
+
+/** 回放一个会话：用户行 + 助手气泡 + 卡片 + 来源，和后端存的一致。 */
+async function openSession (id) {
+  const response = await fetch('./api/sessions/' + id)
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok || !payload.ok) {
+    sheetList.innerHTML = '<div class="sheet-empty">打开失败：' + (payload.reason || response.status) + '</div>'
+    return
+  }
+
+  resetList(false)
+  for (const message of payload.session.messages) {
+    if (message.role === 'user') { addUser(message.text); continue }
+    const turn = staticBotTurn()
+    // 顺序要和实时渲染一致：卡片在前，来源在后
+    ;(message.cards || []).forEach(card => addCard(turn, card))
+    turn.raw = message.text || ''
+    turn.refs = message.sources || []
+    if (message.error) {
+      turn.text.textContent = '引擎报错：' + message.error
+      turn.text.classList.add('err-text')
+    } else {
+      finishTurn(turn)
+    }
+  }
+
+  sessionId = payload.session.id
+  localStorage.setItem(SESSION_KEY, sessionId)
+  closeSheet()
+  scrollToEnd()
+  inputEl.focus()
+}
+
+historyBtn.addEventListener('click', showHistory)
+sheetClose.addEventListener('click', closeSheet)
+sheetMask.addEventListener('click', event => { if (event.target === sheetMask) closeSheet() })
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && !sheetMask.hidden) closeSheet() })
 
 /* ---------------- 语音输入 ----------------
    录音 → 传给 BFF 的 /api/asr → 转写结果直接发出去。
    不在页面里做识别：Chrome 自带的 webkitSpeechRecognition 走 Google 语音服务，
-   本机直连和代理都超时；本地模型 894MB 也下不动。所以识别放在服务端，
-   换供应商只改 ASR_URL，前端一行不用动。 */
+   本机直连和代理都超时。识别放在服务端，默认用本机 SenseVoice（离线、免费），
+   也可以用 ASR_URL 指向云端，前端一行不用动。 */
 
 const PLACEHOLDER = inputEl.placeholder
 let recorder = null

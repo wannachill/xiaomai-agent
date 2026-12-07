@@ -105,6 +105,113 @@ body { overflow: hidden; }
 }
 .nav-btn:active { background: #eceef1; }
 
+.nav-actions { flex: none; display: flex; align-items: center; gap: 6px; }
+.nav-btn.ghost { background: transparent; }
+.nav-btn.ghost:active { background: var(--bg); }
+
+/* ---- 历史对话抽屉 ---- */
+.sheet-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(16, 24, 40, 0);
+  transition: background .18s ease;
+}
+/* 作者样式的 display:flex 会盖掉 UA 的 [hidden]{display:none}，必须显式还原，
+   否则这层透明遮罩从加载起就铺满整屏，把所有点击都吃掉。 */
+.sheet-mask[hidden] { display: none; }
+.sheet-mask.show { background: rgba(16, 24, 40, .32); }
+.sheet {
+  width: 100%;
+  max-height: 72%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 32px rgba(16, 24, 40, .12);
+  transform: translateY(12px);
+  opacity: 0;
+  transition: transform .2s ease, opacity .2s ease;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.sheet-mask.show .sheet { transform: none; opacity: 1; }
+.sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px var(--pad) 10px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-title { font-size: 15px; font-weight: 600; }
+.sheet-close {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+.sheet-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 6px var(--pad) 14px; }
+.sheet-empty {
+  padding: 28px 4px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--text-2);
+}
+.hist {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.hist:last-child { border-bottom: 0; }
+.hist-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 4px;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.hist-title {
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-sub {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-del {
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  cursor: pointer;
+}
+.hist-del.armed { color: #d93900; border-color: #ffd7c2; background: #fff1ea; }
+.err-text { color: #d93900; }
+
 /* ---- 消息区 ---- */
 .chat {
   flex: 1;
@@ -218,6 +325,7 @@ body { overflow: hidden; }
 }
 .card-num { font-size: 22px; font-weight: 600; line-height: 1; letter-spacing: -.5px; }
 .card-unit { font-size: 12px; color: var(--text-2); }
+.card-trait { font-size: 18px; font-weight: 600; line-height: 1.15; }
 .card-note { margin-top: 4px; font-size: 12px; color: var(--text-2); }
 
 /* ---- 来源标签：把「（来源：xxx.md）」抽出来单独成行 ---- */

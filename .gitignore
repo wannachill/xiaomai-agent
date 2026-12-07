@@ -3,3 +3,9 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
+
+# 从本机 dsh 安装包抽出的 sherpa-onnx 运行时（22MB 二进制），由 tools/setup-asr.mjs 生成
+app/vendor/
+
+# 手机页的会话展柜（运行时数据，不入库）
+app/data/
