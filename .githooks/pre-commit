@@ -8,7 +8,7 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 if [ "${SKIP_HOOKS:-}" = "1" ]; then
-  echo "[pre-commit] SKIP_HOOKS=1，跳过检查（仅限只改文档/报告、不碰 db/knowledge/人设/spec 的提交，见 docs/pitfalls.md P38）"
+  echo "[pre-commit] SKIP_HOOKS=1，跳过全部检查（仅限纯文档/报告；数据、知识、人设、契约及实现/测试改动均不可跳过，见 docs/pitfalls.md P38）"
   exit 0
 fi
 
@@ -17,19 +17,18 @@ fail() {
   exit 1
 }
 
-node tools/lint-db.mjs || fail "mock/db 校验未通过"
-node tools/lint-focus.mjs || fail "focus 月龄映射或文档路径校验未通过"
-node tools/lint-knowledge.mjs knowledge >/dev/null || {
-  node tools/lint-knowledge.mjs knowledge
-  fail "知识库 lint 未通过"
+quiet_check() {
+  label=$1
+  shift
+  check_out=$("$@" 2>&1) || {
+    echo "$check_out" >&2
+    fail "$label"
+  }
 }
-contract_out=$(node tools/check-contract.mjs --self-test 2>&1) || {
-  echo "$contract_out"
-  fail "工具契约与 spec 不一致"
-}
-node tools/sync-persona.mjs --check >/dev/null || {
-  node tools/sync-persona.mjs --check
-  fail "人设与 AGENTS.md 未同步"
-}
+quiet_check "mock/db 校验未通过" node tools/lint-db.mjs
+quiet_check "focus 月龄映射或文档路径校验未通过" node tools/lint-focus.mjs
+quiet_check "知识库 lint 未通过" node tools/lint-knowledge.mjs knowledge
+quiet_check "工具契约与 spec 不一致" node tools/check-contract.mjs --self-test
+quiet_check "人设与 AGENTS.md 未同步" node tools/sync-persona.mjs --check
 
-echo "[pre-commit] 通过：db / focus / knowledge / contract / persona"
+node tools/check-fast.mjs || fail "记录 / 存储 / 业务评测 / 请求 / 保留策略检查未通过"

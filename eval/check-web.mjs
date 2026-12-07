@@ -54,9 +54,10 @@ check('pairing uses callId; failed URLs cannot masquerade as sources', () => {
   assert.deepEqual(searches[0].web.sourceUrls, ['https://www.example.org/info'])
   const calls = extractCalls([
     { type: 'tool_call', callId: 'record', tool: 'register_feeding', input: { kind: 'formula' } },
-    { type: 'tool_result', callId: 'record', status: 'completed', result: JSON.stringify({ record: { id: 'fee-test' } }) },
+    { type: 'tool_result', callId: 'record', status: 'completed', result: JSON.stringify({ ok: true, record: { id: 'fee-test' } }) },
   ])
-  assert.deepEqual(calls[0], { tool: 'register_feeding', input: { kind: 'formula' }, record: { id: 'fee-test' } })
+  assert.deepEqual(calls[0], { callId: 'record', tool: 'register_feeding', input: { kind: 'formula' },
+    record: { id: 'fee-test' }, status: 'completed', ok: true })
 })
 check('existing write/knowledge/parameter checks retain their semantics', () => {
   assert.equal(judge({ forbidWrite: true }, [{ tool: 'register_diary' }], '已记').pass, false)
@@ -104,7 +105,9 @@ check('runner writes web evidence and exits 1 for forbidden search', () => {
     env: { ...process.env, DSH_EXE: process.execPath, DSH_CLI: cli },
   })
   assert.equal(run.status, 1, run.stderr || run.stdout)
-  const report = JSON.parse(readFileSync(join(ROOT, 'eval/out/results.json'), 'utf8'))
+  const runId = /隔离运行：(\S+)/u.exec(run.stdout)?.[1]
+  assert.ok(runId, run.stdout + run.stderr)
+  const report = JSON.parse(readFileSync(join(ROOT, 'eval/out/isolated', runId, 'results.json'), 'utf8'))
   assert.equal(report.results[0].pass, false)
   assert.deepEqual(report.webCaseIds, ['c24'])
   assert.equal(report.results[0].calls[0].web.status, 'completed')

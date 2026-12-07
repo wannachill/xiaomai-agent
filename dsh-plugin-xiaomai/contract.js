@@ -81,3 +81,21 @@ export function specViolations(name, args) {
   }
   return errors
 }
+
+/** Validate corrections against the located record's register contract, never an open patch bag. */
+export function modificationViolations(tool, record, patch) {
+  const schema = specOf(tool).parameters
+  const errors = schemaViolations({ ...schema, required: [] }, patch, 'patch')
+  if (Object.keys(patch).length === 0) errors.push('patch must contain a field to change')
+  if (errors.length) return errors
+  // Audit metadata is not tool input; validate the business view without admitting it into patch.
+  const business = Object.fromEntries(Object.keys(schema.properties)
+    .filter(key => Object.hasOwn(record, key)).map(key => [key, record[key]]))
+  const merged = { ...business, ...patch }
+  errors.push(...specViolations(tool, merged))
+  if (tool === 'register_growth' && merged.unit !== undefined) {
+    const allowed = merged.metric === 'weight' ? ['kg', 'g'] : ['cm', 'mm']
+    if (!allowed.includes(merged.unit)) errors.push('unit does not match metric')
+  }
+  return errors
+}

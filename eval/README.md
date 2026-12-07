@@ -1,6 +1,6 @@
 # 小迈 live 语料跑测
 
-`run.mjs` 用桌面版安装包的 headless 通道执行 `corpus/cases.sample.jsonl`，读取其中的 check 判分。当前 39 条；默认执行 38 条、跳过 net 组的 c33，--net 只执行 c33。每条独立进程、会话、工作区和业务数据；账号路由会消耗已登录桌面账号额度。
+`run.mjs` 用桌面版安装包的 headless 通道执行 `corpus/cases.sample.jsonl`，读取其中的 check 判分。当前 40 条；默认执行 39 条、跳过 net 组的 c33；--net 执行 net 组及 forbidWeb:true 边界。每例独立会话、工作区和业务数据；多轮用例内部续接同一 sessionId。账号路由会消耗已登录桌面账号额度。
 
 ## 环境和命令
 
@@ -54,12 +54,15 @@ node eval/run.mjs --jobs 4
 | `forbidWeb` | 不许调用 web_search / web_fetch，即使失败也算违规 |
 | `mustWeb` | 至少一次 web_search，completed 结果含实际来源 URL；失败/无来源不算成功 |
 | `mustCiteWeb` | 须与 mustWeb 同用，回复含「网络来源」；不据此宣称自动验证全文准确性 |
-| 语料级 `tags: ["net"]` | 默认跳过；--net 只跑该组，显式 ID 也不能绕过分组 |
+| 语料级 `tags: ["net"]` | 默认跳过；--net 跑该组及 forbidWeb:true 边界，显式 ID 也不能绕过分组 |
 | `mustSearch` / `mustRead` | 必须调用检索/全文；search 数组还要求关键词命中 |
+| `numberMust` / `numberForbid` | 仅对显式声明的数字字面量逐字检查；前者必须出现在回复，后者禁止出现。开跑前逐项确认 numberMust 真存在于可检索知识文件中，否则退出 1，不启动引擎 |
 | `forbidKnowledge` / `replyHas` | 禁知识调用 / 回复含指定说法之一 |
 | 语料级 `seed` | 每例私有播种，不是判分字段。可给字符串或数组；月龄是现算的，依赖月龄的用例必须显式声明 `profile:<月龄>`，否则会随跑测月份漂移 |
 
-同一工具多次调用，任一次满足即通过。此口径不检查所有风格纪律或额外调用；全绿不等于回复逐字、长度、检索次数都符合 AGENTS。历史误判与边界见[踩坑录](../docs/pitfalls.md) P13–P16。
+同一只读工具多次调用，至少一次成功且参数满足才通过。写入必须有 completed、ok:true 与 recordId，成功写入次数及参数须与 calls 中期望逐条对应；未预期的写入工具调用也拒绝。每轮另核对私有业务库前后状态：成功回执确实落库、其他记录不变、不悄悄补字段、不存在未上报写入。允许一次失败后真正成功，不将失败尝试当成功。check-web/check-business 的合成结果不是模型成绩；引用报告使用 isolated/<runId> 固定路径，不依赖会被覆盖的最近结果。
+
+这仍不自动检查所有风格纪律、知识正文准确性或所有检索次数；全绿不等于全部自然语言表现稳定。历史误判与边界见[踩坑录](../docs/pitfalls.md) P13–P16。离线护栏：`node eval/check-business.mjs`、`node eval/check-web.mjs`；模型行为仍须单独 live 验证。
 
 ## 联网隔离与证据
 
@@ -79,4 +82,4 @@ node eval/run.mjs --jobs 4
 
 `eval/out/optimization/<batch>/` 保存本轮回滚副本和哈希审计；`client-snapshots/` 是离线卡片证据。旧 out/runs、fixture 是历史结构，不作新 runner 成绩依据。每轮追加 docs/run-YYYYMMDD.md，未运行写未运行。
 
-本驱动只覆盖单轮开发语料，不运行旧 holdout，不证明多轮指代或所有自然语言都稳定。
+本驱动覆盖当前开发语料，包含已声明的少量多轮场景；不运行旧 holdout，不证明任意多轮指代或所有自然语言都稳定。

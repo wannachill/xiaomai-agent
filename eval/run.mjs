@@ -26,6 +26,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createWorkspaces, resolveSeeds } from './workspaces.mjs'
 import { parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
+import { isWrite, successfulWrite, readBusinessState, prepareBusinessState, verifyBusinessState } from './business-state.mjs'
+import { validateNumbers, numberViolation } from './number-contract.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -134,6 +136,7 @@ async function runTurns(c, workspace, options, overlay, runsDir, usedSessions) {
 
   for (let index = 0; index < c.turns.length; index++) {
     const turn = c.turns[index]
+    const before = await prepareBusinessState(workspace.db)
     const args = ['--expose-internals', DSH_CLI, '--profile', 'headless', '--patch', overlay,
       '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--json']
     if (index > 0 && firstSessionId) args.push('--session-id', firstSessionId)
@@ -144,6 +147,7 @@ async function runTurns(c, workspace, options, overlay, runsDir, usedSessions) {
     const events = outcome.events
     const session = events.find(e => e.type === 'session')
     const calls = extractCalls(events)
+    const state = verifyBusinessState(before, readBusinessState(workspace.db), calls)
     const reply = events.filter(e => e.type === 'text').map(e => e.text).filter(Boolean).join(' ').trim()
     const thinking = events.filter(e => e.type === 'thinking').map(e => e.text).filter(Boolean).join(' | ')
     turnProcessError ||= processFailure(outcome)
@@ -186,6 +190,7 @@ async function runTurns(c, workspace, options, overlay, runsDir, usedSessions) {
     }
 
     let turnCheck = turn.check ? judge(turn.check, calls, reply) : null
+    if (!state.pass) turnCheck = { pass: false, why: state.why }
     if (turnCheck?.pass && turn.check.calls?.some(want => want.tool === 'update_record')
       && calls.some(call => call.tool.startsWith('register_'))) {
       turnCheck = { pass: false, why: '更新轮额外写入了新记录' }
@@ -194,6 +199,7 @@ async function runTurns(c, workspace, options, overlay, runsDir, usedSessions) {
       text: turn.text,
       sessionId: session?.sessionId,
       calls,
+      state,
       reply,
       thinking: thinking.slice(0, 300),
       process: outcome.process,
@@ -239,6 +245,8 @@ async function runTurns(c, workspace, options, overlay, runsDir, usedSessions) {
 
 export function judge(check, calls, reply) {
   if (!check) return { pass: null, why: '语料缺 check 字段，跳过判定' }
+  const numericError = numberViolation(check, reply)
+  if (numericError) return { pass: false, why: numericError }
   const biz = calls.filter(c => isRecord(c.tool))
   const kb = calls.filter(c => isKnowledge(c.tool))
   const web = calls.filter(c => isWeb(c.tool))
@@ -284,18 +292,50 @@ export function judge(check, calls, reply) {
     }
     const forbidden = (check.replyNot || []).find(word => reply.includes(word))
     if (forbidden) return { pass: false, why: '回复出现不该说的 ' + forbidden }
-    return { pass: true, why: '未写入，已回应' }
+    // Continue into required-call/result checks; read-only does not mean the query may be skipped.
   }
 
   const problems = []
+  const expectedWrites = (check.calls || []).filter(want => isWrite(want.tool))
+  const attemptedWrites = biz.filter(call => isWrite(call.tool))
+  const committedWrites = attemptedWrites.filter(successfulWrite)
+  if (attemptedWrites.some(call => !expectedWrites.some(want => want.tool === call.tool))) {
+    problems.push('调用了期望之外的写入工具')
+  }
+  if (committedWrites.length !== expectedWrites.length) {
+    problems.push(`成功写入次数 ${committedWrites.length}，期望 ${expectedWrites.length}（必须 completed、ok:true 且含 recordId）`)
+  }
+  // A single correct call cannot satisfy two expected writes while another wrong write slips through.
+  const assignments = new Map()
+  function assignWrite(index, seen) {
+    for (let candidate = 0; candidate < committedWrites.length; candidate++) {
+      const call = committedWrites[candidate], want = expectedWrites[index]
+      if (seen.has(candidate) || call.tool !== want.tool || matchCall(call, want).length) continue
+      seen.add(candidate)
+      if (!assignments.has(candidate) || assignWrite(assignments.get(candidate), seen)) {
+        assignments.set(candidate, index)
+        return true
+      }
+    }
+    return false
+  }
+  if (expectedWrites.some((_, index) => !assignWrite(index, new Set()))) {
+    problems.push('成功写入不能与期望逐条对应')
+  }
   for (const want of check.calls || []) {
-    const hits = biz.filter(c => c.tool === want.tool)
+    const hits = calls.filter(c => c.tool === want.tool)
     if (hits.length === 0) {
       problems.push(`缺调用 ${want.tool}`)
       continue
     }
-    // 同一工具可能被调多次（如 c18 先查周再补查月），任一次满足即通过
-    const judged = hits.map(h => matchCall(h, want))
+    const succeeded = hits.filter(call => call.status === 'completed' && call.ok === true
+      && (!isWrite(call.tool) || successfulWrite(call)))
+    if (!succeeded.length) {
+      problems.push(`${want.tool}: 缺少成功的工具结果`)
+      continue
+    }
+    // Repeated reads are allowed; write cardinality and real file changes are checked separately.
+    const judged = succeeded.map(h => matchCall(h, want))
     if (!judged.some(r => r.length === 0)) {
       const best = [...judged].sort((a, b) => a.length - b.length)[0]
       problems.push(`${want.tool}: ${best.join('；')}`)
@@ -389,11 +429,12 @@ export function extractCalls(events) {
   const resultOf = new Map(events.filter(e => e.type === 'tool_result').map(e => [e.callId, e]))
   return events.filter(e => e.type === 'tool_call').map(e => {
     const r = resultOf.get(e.callId)
-    let record
+    let parsed
     if (r && typeof r.result === 'string') {
-      try { record = JSON.parse(r.result)?.record } catch { /* Non-JSON render (e.g. skill/web). */ }
+      try { parsed = JSON.parse(r.result) } catch { /* Non-JSON render (e.g. skill/web). */ }
     }
-    const call = { tool: e.tool, input: e.input, record }
+    const call = { callId: e.callId, tool: e.tool, input: e.input, record: parsed?.record,
+      status: r?.status ?? 'missing', ok: parsed?.ok === true }
     if (isWeb(e.tool)) {
       const text = typeof r?.result === 'string' ? r.result : ''
       const urls = e.tool === 'web_search'
@@ -502,6 +543,7 @@ const allCases = readFileSync(CORPUS, 'utf8').trim().split(/\r?\n/).map(l => JSO
 // 语料级 seed 先全部解析一遍：名字拼错、同一文件重复播种都在跑第一例之前失败，
 // 不要花掉一次模型调用换一条「跑测执行失败」。
 try {
+  validateNumbers(allCases, join(ROOT, 'knowledge'))
   for (const c of allCases) resolveSeeds(c)
 } catch (error) {
   console.error('[配置错误] ' + error.message)
@@ -555,6 +597,7 @@ const results = await mapConcurrent(cases, options.jobs, async (c, i) => {
     )
     return result
   }
+  const before = await prepareBusinessState(workspace.db)
   const args = ['--expose-internals', DSH_CLI, '--profile', 'headless', '--patch', overlay,
     '--permission-mode', 'workspace-write', '--approval-policy', 'never', '--json', c.text]
   const outcome = await runProcess(DSH_EXE, args, workspace.cwd, options.timeoutMs,
@@ -563,6 +606,7 @@ const results = await mapConcurrent(cases, options.jobs, async (c, i) => {
   writeFileSync(join(RUNS, c.id + '.stdout.txt'), outcome.stdout, 'utf8')
   writeFileSync(join(RUNS, c.id + '.stderr.txt'), stderr, 'utf8')
   const calls = extractCalls(events)
+  const state = verifyBusinessState(before, readBusinessState(workspace.db), calls)
   const reply = events.filter(e => e.type === 'text').map(e => e.text).filter(Boolean).join(' ').trim()
   const thinking = events.filter(e => e.type === 'thinking').map(e => e.text).filter(Boolean).join(' | ')
   const session = events.find(e => e.type === 'session')
@@ -571,7 +615,8 @@ const results = await mapConcurrent(cases, options.jobs, async (c, i) => {
       : usedSessions.has(session.sessionId) ? '用例复用了已有会话' : ''
   if (session?.sessionId) usedSessions.add(session.sessionId)
   const error = processFailure(outcome) || isolationError
-  const verdict = error ? { pass: false, why: '运行错误: ' + error } : judge(c.check, calls, reply)
+  const verdict = error ? { pass: false, why: '运行错误: ' + error }
+    : !state.pass ? { pass: false, why: state.why } : judge(c.check, calls, reply)
 
   const result = {
     id: c.id,
@@ -583,6 +628,7 @@ const results = await mapConcurrent(cases, options.jobs, async (c, i) => {
     expect: c.expect,
     check: c.check,
     calls,
+    state,
     usedWeb: calls.some(c => isWeb(c.tool)),
     reply,
     thinking: thinking.slice(0, 300),

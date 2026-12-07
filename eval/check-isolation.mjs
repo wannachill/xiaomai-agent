@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Exercise actual plugin handlers in private sessions using dsh's installed runtime; no model call. */
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, readdirSync, cpSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -9,6 +9,7 @@ import { registerHooks } from 'node:module'
 import { createWorkspaces, inputHashes, resolveSeeds } from './workspaces.mjs'
 import { mapConcurrent, parseOptions, runProcess, processFailure, resultExitCode } from './run.mjs'
 import { ageOf, summarize } from '../dsh-plugin-xiaomai/profile.js'
+import { validateNumbers, numberViolation } from './number-contract.mjs'
 
 const SELF = fileURLToPath(import.meta.url)
 const ROOT = resolve(dirname(SELF), '..')
@@ -155,6 +156,48 @@ try {
       if (!file.startsWith('mock')) assert.equal(after[file], hash, file)
     }
   })
+  await check('read_knowledge extension aliases preserve the actual document contract', async () => {
+    const doc = await call(a, 'read_knowledge', { path: 'milestone/01-大运动与趴翻坐爬.md' })
+    assert.equal(doc.ok, true)
+    for (const suffix of ['.md', '.markdown', '.txt']) {
+      const alias = await call(a, 'read_knowledge', { path: 'milestone/01-大运动与趴翻坐爬' + suffix })
+      assert.equal(alias.content, doc.content)
+      assert.equal(alias.docId, doc.docId)
+    }
+  })
+  await check('declared numeric quotations exist in knowledge and cannot be silently changed', () => {
+    const cases = readFileSync(join(ROOT, 'corpus/cases.sample.jsonl'), 'utf8').trim().split(/\r?\n/).map(JSON.parse)
+    validateNumbers(cases, join(ROOT, 'knowledge'))
+    const check = { numberMust: ['20–30 分钟'], numberForbid: ['10–15'] }
+    validateNumbers([{ id: 'valid', check }], join(a.cwd, 'knowledge'))
+    assert.throws(() => validateNumbers([{ id: 'bad', check: { numberMust: ['999999 分钟'] } }], join(a.cwd, 'knowledge')), /bad:.*不存在/)
+    assert.throws(() => validateNumbers([{ id: 'bad-turn', turns: [{ check: { numberMust: ['999999 分钟'] } }] }], join(a.cwd, 'knowledge')), /bad-turn/)
+    assert.throws(() => validateNumbers([{ id: 'empty', check: { numberMust: [] } }], join(a.cwd, 'knowledge')))
+    assert.equal(numberViolation(check, '一天累计 20–30 分钟'), '')
+    assert.match(numberViolation(check, '每天 10–15 分钟'), /缺少/)
+    assert.match(numberViolation(check, '20–30 分钟或 10–15 分钟'), /篡改/)
+    assert.equal(numberViolation({}, '其他未声明数字 10–15'), '')
+    // A quote may occur in multiple documents. Remove EVERY copy in the private knowledge tree.
+    const originals = new Map()
+    function removeQuote(dir) {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const file = join(dir, entry.name)
+        if (entry.isDirectory()) removeQuote(file)
+        else if (/\.(md|markdown|txt)$/i.test(entry.name)) {
+          const bytes = readFileSync(file)
+          if (bytes.toString().includes('20–30 分钟')) {
+            originals.set(file, bytes)
+            writeFileSync(file, bytes.toString().replaceAll('20–30 分钟', '20–29 分钟'))
+          }
+        }
+      }
+    }
+    try {
+      removeQuote(join(a.cwd, 'knowledge'))
+      assert.ok(originals.size >= 1)
+      assert.throws(() => validateNumbers([{ id: 'drift', check }], join(a.cwd, 'knowledge')), /drift:.*不存在/)
+    } finally { for (const [file, bytes] of originals) writeFileSync(file, bytes) }
+  })
   await check('source drift is detected without overwriting the changed source', () => {
     // Use a private case as the source; never mutate the real workspace for a negative test.
     const nested = createWorkspaces(b.cwd)
@@ -166,6 +209,27 @@ try {
       assert.ok(readFileSync(file).includes(Buffer.from('DRIFT')))
     } finally { writeFileSync(file, original) }
     assert.equal(nested.verifySource(), true)
+  })
+  await check('runner rejects invalid numberMust before launching any engine process', () => {
+    const root = join(run.directory, 'numeric-negative')
+    mkdirSync(root)
+    for (const path of ['eval', 'lib', 'dsh-plugin-xiaomai', 'spec', 'knowledge', 'corpus']) {
+      cpSync(join(ROOT, path), join(root, path), { recursive: true, filter: file => !file.includes(join('eval', 'out')) })
+    }
+    const corpus = join(root, 'corpus/cases.sample.jsonl')
+    const cases = readFileSync(corpus, 'utf8').trim().split(/\r?\n/).map(JSON.parse)
+    cases[0].check.numberMust = ['999999999 分钟']
+    writeFileSync(corpus, cases.map(c => JSON.stringify(c)).join('\n'))
+    const marker = join(root, 'ENGINE_WAS_CALLED'), cli = join(root, 'fake.cjs')
+    writeFileSync(cli, `require('fs').writeFileSync(${JSON.stringify(marker)},'bad')`)
+    const outcome = spawnSync(process.execPath, [join(root, 'eval/run.mjs'), 'c01'], {
+      cwd: root, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_EXE: process.execPath, DSH_CLI: cli },
+    })
+    assert.equal(outcome.status, 1, outcome.stdout + outcome.stderr)
+    assert.match(outcome.stderr, /numberMust 不存在于知识库/)
+    assert.equal(existsSync(marker), false)
+    assert.equal(existsSync(join(root, 'eval/out/isolated')), false)
   })
   await check('source and immutable run template still match the pre-run snapshot', () => {
     assert.equal(run.verifySource(), true)

@@ -16,6 +16,7 @@
  * 手机访问：node app/server.mjs --host 0.0.0.0，然后开 http://<局域网IP>:8787
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { readFile, stat, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { existsSync, statSync } from 'node:fs'
@@ -29,10 +30,13 @@ import * as localAsr from '../lib/local-asr.mjs'
 import * as streamingAsr from '../lib/streaming-asr.mjs'
 import { handleUpgrade } from '../lib/ws.mjs'
 import * as history from '../lib/history.mjs'
+import { ChatRequests } from '../lib/chat-requests.mjs'
+import { cleanupReceipts } from '../dsh-plugin-xiaomai/storage.js'
 
 const APP = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(APP, '..')
 const WEB = join(APP, 'web')
+const requests = new ChatRequests(join(APP, 'data/requests'))
 
 /* 这个进程自己是什么时候起来的、当时的 server.mjs 是哪一版。
    静态文件是每次请求现读磁盘的，所以「改了后端但没重启」会出现
@@ -136,7 +140,8 @@ function enqueue (task) {
 }
 
 function send (res, payload) {
-  res.write('data: ' + JSON.stringify(payload) + '\n\n')
+  res.chatEvents?.push(payload)
+  if (!res.destroyed && !res.writableEnded) res.write('data: ' + JSON.stringify(payload) + '\n\n')
 }
 
 /** 从 tool_result 的 JSON 字符串里认出"写入成功"，翻成一张卡片。 */
@@ -255,7 +260,9 @@ async function runTurn ({ text, sessionId, res, onChild }) {
         send(res, { type: 'text', text: event.text || '' })
       } else if (event.type === 'final') {
         done = true
-        const failure = event.reason?.kind === 'error' ? event.reason.error : null
+        res.chatEngineConcluded = true
+        const failure = event.reason?.kind === 'completed' ? null
+          : event.reason?.error || { message: '这一轮没有完成，请先确认记录后再重发' }
         if (failure) {
           // 引擎"正常退出"但模型那一侧报错，必须当错误展示，不能假装这轮说完了。
           send(res, { type: 'error', ...engineErrorView(failure.message, stderr) })
@@ -315,21 +322,41 @@ async function handleChat (req, res) {
 
   let child = null
   let aborted = false
-  req.on('close', () => {
+  res.on('close', () => {
     if (!res.writableEnded) { aborted = true; child?.kill() }
   })
 
   await enqueue(async () => {
     if (aborted) return
+    let ticket
     try {
+      ticket = await requests.claim({ requestId: payload.requestId ?? randomUUID(), text, sessionId: payload.sessionId })
+      if (ticket.replay) {
+        for (const event of ticket.replay) send(res, event)
+        return
+      }
+      res.chatEvents = []
+      if (ticket.notice) send(res, { type: 'text', text: ticket.notice + '。' })
       await runTurn({
         text,
         sessionId: payload.sessionId || null,
         res,
-        onChild: c => { child = c },
+        onChild: c => { child = c; res.chatEngineStarted = true },
       })
     } catch (error) {
       send(res, { type: 'error', message: error.message })
+    } finally {
+      if (ticket && !ticket.replay) {
+        try {
+          const state = await requests.finish(ticket, res.chatEvents || [], {
+            executionStarted: res.chatEngineStarted, engineConcluded: res.chatEngineConcluded,
+          })
+          if (state === 'uncertain') send(res, { type: 'error', message: '这次可能已经记入，请先查记录，避免重复登记' })
+        } catch (error) {
+          console.warn('[requests] 回执保存失败：' + error.message)
+          send(res, { type: 'error', message: '这次请求的结果尚未确认，请先查记录，避免重复登记' })
+        }
+      }
     }
   })
 
@@ -697,6 +724,9 @@ server.on('upgrade', (req, socket) => {
   })
 })
 
+// Do not accept traffic before the startup journal compaction has committed.
+await requests.cleanup()
+await cleanupReceipts(DB_DIR)
 server.listen(PORT, HOST, () => {
   const shown = HOST === '0.0.0.0' ? '127.0.0.1' : HOST
   console.log('小迈手机页：http://' + shown + ':' + PORT)

@@ -333,7 +333,7 @@ function errorInto (turn, text, raw) {
       if (busy) { toast('这一轮还没结束，等一下再重发'); return }
       again.disabled = true
       again.textContent = '已重发'
-      runTurn(turn.sentText)
+      runTurn(turn.sentText, turn.request)
     })
     actions.appendChild(again)
   }
@@ -389,26 +389,33 @@ async function send () {
  * 真正发一轮。抽出来是为了让错误卡片能「重发这句」：
  * 重发不该再插一条一模一样的用户气泡，所以 addUser 留在 send 里，这里只负责提问本身。
  */
-async function runTurn (text) {
+async function runTurn (text, request = null) {
   if (busy) { toast('这一轮还没结束'); return }
   busy = true
   sendEl.disabled = true
 
   const turn = newBotTurn()
   turn.sentText = text
+  // A retry keeps both request identity and its original session, even after a session event arrived.
+  turn.request = request || {
+    requestId: globalThis.crypto?.randomUUID?.()
+      || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2),
+    sessionId,
+  }
   setProgress(turn, '启动中…', true)
 
   try {
     const response = await fetch('./api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, sessionId }),
+      body: JSON.stringify({ text, ...turn.request }),
     })
     if (!response.ok || !response.body) throw new Error('HTTP ' + response.status)
 
     const reader = response.body.getReader()
     const decoder = new TextDecoder('utf-8')
     let buffer = ''
+    let terminal = false
 
     while (true) {
       const { value, done } = await reader.read()
@@ -423,9 +430,11 @@ async function runTurn (text) {
         if (!line) continue
         let event
         try { event = JSON.parse(line.slice(6)) } catch { continue }
+        if (event.type === 'done' || event.type === 'error') terminal = true
         handleEvent(turn, event)
       }
     }
+    if (!terminal) throw new Error('回复中断，结果还没确认；请先查记录，避免重复登记')
   } catch (error) {
     errorInto(turn, '连不上本地服务：' + error.message + '（确认 node app/server.mjs 还在跑）')
   } finally {

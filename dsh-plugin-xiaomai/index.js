@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { valueSchemaSpecToJsonSchema, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { toolHandlers } from './tools.js'
 import { toolSpecs, specViolations } from './contract.js'
-import { dataDir } from './storage.js'
-import { fillUnits } from './records.js'
+import { dataDir, fingerprint, cleanupReceipts } from './storage.js'
+import { fillUnits, withRecordContext } from './records.js'
 import { normalizeTimes } from './time.js'
 
 /** Loader 行名。 */
@@ -35,6 +35,7 @@ function renderJson(_args, value) {
  * min/max/length keywords, so execute validates the complete contract here.
  */
 export function apply(ctx) {
+  const maintenance = new Map()
   for (const spec of toolSpecs) {
     const handler = toolHandlers[spec.name]
     if (!handler) throw new Error('No handler for ' + spec.name)
@@ -48,7 +49,16 @@ export function apply(ctx) {
         if (violations.length) throw new ToolArgsError(violations)
         const { cwd, dir } = dataDir(ctx, exec)
         exec.signal.throwIfAborted()
-        return handler.run(fillUnits(spec.name, normalizeTimes(args)), handler.knowledge ? join(cwd, KNOWLEDGE_SUBDIR) : dir)
+        if (!maintenance.has(dir)) {
+          const ready = cleanupReceipts(dir).catch(error => { maintenance.delete(dir); throw error })
+          maintenance.set(dir, ready)
+        }
+        await maintenance.get(dir)
+        // Installed SDK types/batch.js supplies callId; agent.session.id is the durable session identity.
+        const sessionId = exec.agent?.session?.id
+        const key = sessionId && exec.callId ? fingerprint([sessionId, exec.callId]) : undefined
+        return withRecordContext({ key, fingerprint: fingerprint([spec.name, args]), signal: exec.signal }, () =>
+          handler.run(fillUnits(spec.name, normalizeTimes(args)), handler.knowledge ? join(cwd, KNOWLEDGE_SUBDIR) : dir))
       },
     })
   }

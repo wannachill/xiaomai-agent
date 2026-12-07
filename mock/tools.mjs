@@ -6,10 +6,11 @@
 //   node tools.mjs call query_history '{"range":"today"}'
 // 复用 contract.js 校验；契约维护规则见 docs/pitfalls.md 的「关键真源速查」。
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SPEC, specViolations } from '../dsh-plugin-xiaomai/contract.js';
+import { SPEC, specViolations, modificationViolations } from '../dsh-plugin-xiaomai/contract.js';
+import { withDatabaseLock, writeCollection, nextId } from '../dsh-plugin-xiaomai/storage.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DB = join(HERE, 'db');
@@ -34,20 +35,12 @@ const readDb = (name) => {
   if (!existsSync(f)) return { schemaVersion: 1, collection: name, records: [] };
   return JSON.parse(readFileSync(f, 'utf8'));
 };
-const writeDb = (name, data) => {
-  writeFileSync(join(DB, `${name}.json`), JSON.stringify(data, null, 2) + '\n', 'utf8');
-};
+const writeDb = (name, data) => writeCollection(DB, name, data);
 
 function validate(tool, args) {
   const errors = specViolations(tool, args);
   if (errors.length) throw new Error(errors.join('; '));
 }
-
-const nextId = (collection) => {
-  const prefixes = { feedings: 'fee', diapers: 'dia', growth: 'gro', diary: 'dly' };
-  if (!Object.hasOwn(prefixes, collection)) throw new Error(`未定义集合前缀: ${collection}`);
-  return `${prefixes[collection]}_${Date.now()}_${String(Math.floor(Math.random() * 1000)).padStart(3, '0')}`;
-};
 
 function rangeBounds(range) {
   const now = new Date();
@@ -59,15 +52,21 @@ function rangeBounds(range) {
   return null;
 }
 
-function call(tool, args) {
+async function call(tool, args) {
   validate(tool, args);
+  const operation = () => callValidated(tool, args);
+  return TOOL_TO_COLLECTION[tool] || tool === 'update_record'
+    ? withDatabaseLock(DB, operation) : operation();
+}
+
+async function callValidated(tool, args) {
 
   if (TOOL_TO_COLLECTION[tool]) {
     const collection = TOOL_TO_COLLECTION[tool];
     const db = readDb(collection);
     const record = { id: nextId(collection), createdAt: new Date().toISOString(), ...args };
     db.records.push(record);
-    writeDb(collection, db);
+    await writeDb(collection, db);
     return { ok: true, tool, collection, record, total: db.records.length };
   }
 
@@ -102,14 +101,16 @@ function call(tool, args) {
   }
 
   if (tool === 'update_record') {
-    for (const c of Object.values(TOOL_TO_COLLECTION)) {
+    for (const [registerTool, c] of Object.entries(TOOL_TO_COLLECTION)) {
       const db = readDb(c);
       const idx = db.records.findIndex((r) => r.id === args.recordId);
       if (idx >= 0) {
         if (db.records[idx].deletedAt) throw new Error('这条已经删了，不能改');
         if (['id', 'deletedAt', 'deletedReason'].some(field => Object.hasOwn(args.patch, field))) throw new Error('不能修改记录标识或删除状态');
+        const errors = modificationViolations(registerTool, db.records[idx], args.patch);
+        if (errors.length) throw new Error(errors.join('; '));
         db.records[idx] = { ...db.records[idx], ...args.patch, updatedAt: new Date().toISOString() };
-        writeDb(c, db);
+        await writeDb(c, db);
         return { ok: true, tool, collection: c, record: db.records[idx] };
       }
     }
