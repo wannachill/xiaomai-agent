@@ -363,6 +363,42 @@ body { overflow: hidden; }
   user-select: text;
 }
 
+/* 错误卡欠的两个动作：重发（别让家长重打一遍）、复制（带 request_id 给客服） */
+.err-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.err-act,
+.turn-act {
+  padding: 4px 10px;
+  border: 1px solid #ffd6d3;
+  border-radius: 999px;
+  background: #fff;
+  color: #b42318;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.err-act:active { background: #ffefed; }
+.err-act[disabled] { opacity: .55; cursor: default; }
+
+/* 正常回复的复制：低调到不抢答案，只在气泡底部放一个词 */
+.turn-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.turn-act {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  padding: 2px 8px;
+}
+.turn-act:active { background: var(--bg); color: var(--text); }
+
 /* 光标：打字机效果用 */
 .caret::after {
   content: "";

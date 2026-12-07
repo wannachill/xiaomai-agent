@@ -214,6 +214,16 @@ function finishTurn (turn) {
     turn.extras.appendChild(box)
   }
   renderRefs(turn)
+  // 正常回复也给一个复制：家长常要把「怎么办」发给家人或存进备忘录。
+  if (body) {
+    turn.extras.querySelector('.turn-actions')?.remove()
+    const actions = el('div', 'turn-actions')
+    const copy = el('button', 'turn-act', '复制')
+    copy.type = 'button'
+    copy.addEventListener('click', () => copyText(body))
+    actions.appendChild(copy)
+    turn.extras.appendChild(actions)
+  }
   scrollToEnd()
 }
 
@@ -311,8 +321,56 @@ function errorInto (turn, text, raw) {
   box.appendChild(el('div', '', text))
   // 原文缩成小字保留：家长截图给客服时，request_id 比「额度不足」有用得多。
   if (raw) box.appendChild(el('div', 'err-raw', raw))
+
+  /* 重发和复制是这段文案欠的两件事：
+     「充值后再发一次」——那就给一个按钮，别让家长重新打一遍；
+     「截图给客服」——那就允许带原文一键复制，比截图清楚。 */
+  const actions = el('div', 'err-actions')
+  if (turn.sentText) {
+    const again = el('button', 'err-act', '重发这句')
+    again.type = 'button'
+    again.addEventListener('click', () => {
+      if (busy) { toast('这一轮还没结束，等一下再重发'); return }
+      again.disabled = true
+      again.textContent = '已重发'
+      runTurn(turn.sentText)
+    })
+    actions.appendChild(again)
+  }
+  const copy = el('button', 'err-act', '复制')
+  copy.type = 'button'
+  copy.addEventListener('click', () => copyText([text, raw].filter(Boolean).join('\n')))
+  actions.appendChild(copy)
+
+  box.appendChild(actions)
   turn.extras.appendChild(box)
   scrollToEnd()
+}
+
+/** 复制：局域网 IP 下不是安全上下文，navigator.clipboard 会缺失或抛错，
+ *  所以保留 textarea + execCommand 的老路——手机页最常见的访问方式恰好就是这种。 */
+async function copyText (value) {
+  const text = String(value || '').trim()
+  if (!text) return
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('no clipboard')
+    await navigator.clipboard.writeText(text)
+    toast('已复制')
+    return
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.top = '-1000px'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    let ok = false
+    try { ok = document.execCommand('copy') } catch { ok = false }
+    area.remove()
+    toast(ok ? '已复制' : '复制不了，长按上面的文字手动复制')
+  }
 }
 
 /* ---------------- 发送 ---------------- */
@@ -321,13 +379,23 @@ async function send () {
   const text = inputEl.value.trim()
   if (!text || busy) return
 
-  busy = true
-  sendEl.disabled = true
   inputEl.value = ''
   inputEl.style.height = 'auto'
-
   addUser(text)
+  await runTurn(text)
+}
+
+/**
+ * 真正发一轮。抽出来是为了让错误卡片能「重发这句」：
+ * 重发不该再插一条一模一样的用户气泡，所以 addUser 留在 send 里，这里只负责提问本身。
+ */
+async function runTurn (text) {
+  if (busy) { toast('这一轮还没结束'); return }
+  busy = true
+  sendEl.disabled = true
+
   const turn = newBotTurn()
+  turn.sentText = text
   setProgress(turn, '启动中…', true)
 
   try {
