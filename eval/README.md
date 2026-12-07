@@ -1,6 +1,6 @@
 # 小迈 live 语料跑测
 
-`run.mjs` 用桌面版安装包的 headless 通道执行 `corpus/cases.sample.jsonl`，读取其中的 check 判分。当前 34 条；默认执行 33 条、跳过 net 组的 c33，--net 只执行 c33。每条独立进程、会话、工作区和业务数据；账号路由会消耗已登录桌面账号额度。
+`run.mjs` 用桌面版安装包的 headless 通道执行 `corpus/cases.sample.jsonl`，读取其中的 check 判分。当前 39 条；默认执行 38 条、跳过 net 组的 c33，--net 只执行 c33。每条独立进程、会话、工作区和业务数据；账号路由会消耗已登录桌面账号额度。
 
 ## 环境和命令
 
@@ -30,7 +30,7 @@ node eval/run.mjs --jobs 4
 
 ## 隔离与失败
 
-`workspaces.mjs` 先快照 AGENTS、spec、skill、knowledge、mock/db，再为每例复制一份。c20 的修改对象及 recentFeedings/recentDiapers 只播在私有目录。正式 mock/db 从不被 runner 还原或覆盖，结束时核对源与模板哈希；漂移会失败并保留现场。
+`workspaces.mjs` 先快照 AGENTS、spec、skill、knowledge、mock/db，再为每例复制一份。每例的前提数据按语料里的 `seed` 播种，只写进私有目录：`emptyProfile`（五项全空）、`profile:<月龄>`（生日钉到「今天满 n 个月」）、`recentFeedings` / `recentDiapers` / `recentFormula90`。seed 名字未登记、同一文件被两个 seed 同时重写，都在跑第一例之前以退出码 1 失败，不花模型调用。正式 mock/db 从不被 runner 还原或覆盖，结束时核对源与模板哈希；漂移会失败并保留现场。
 
 并发范围 1–4，每例超时后终止并回收子进程。启动错误、非零退出、缺 final=completed、会话复用、cwd 错误或断言失败均使退出码为 1。结果按语料顺序保存，控制台按完成顺序打印；没有自动重试或挑选结果。
 
@@ -57,7 +57,7 @@ node eval/run.mjs --jobs 4
 | 语料级 `tags: ["net"]` | 默认跳过；--net 只跑该组，显式 ID 也不能绕过分组 |
 | `mustSearch` / `mustRead` | 必须调用检索/全文；search 数组还要求关键词命中 |
 | `forbidKnowledge` / `replyHas` | 禁知识调用 / 回复含指定说法之一 |
-| 语料级 `seed` | 每例私有播种，不是判分字段 |
+| 语料级 `seed` | 每例私有播种，不是判分字段。可给字符串或数组；月龄是现算的，依赖月龄的用例必须显式声明 `profile:<月龄>`，否则会随跑测月份漂移 |
 
 同一工具多次调用，任一次满足即通过。此口径不检查所有风格纪律或额外调用；全绿不等于回复逐字、长度、检索次数都符合 AGENTS。历史误判与边界见[踩坑录](../docs/pitfalls.md) P13–P16。
 

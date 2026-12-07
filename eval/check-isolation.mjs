@@ -6,8 +6,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { registerHooks } from 'node:module'
-import { createWorkspaces, inputHashes } from './workspaces.mjs'
+import { createWorkspaces, inputHashes, resolveSeeds } from './workspaces.mjs'
 import { mapConcurrent, parseOptions, runProcess, processFailure, resultExitCode } from './run.mjs'
+import { ageOf, summarize } from '../dsh-plugin-xiaomai/profile.js'
 
 const SELF = fileURLToPath(import.meta.url)
 const ROOT = resolve(dirname(SELF), '..')
@@ -101,16 +102,37 @@ try {
     assert.deepEqual(inputHashes(b.cwd), hashesB)
     run.verifySource()
   })
-  await check('c20 and recent seeds never leak to unseeded cases', () => {
-    const c20 = run.createCase({ id: 'c20' })
-    assert.equal(rows(c20, 'feedings').find(row => row.id === 'fee_seed_c20').amountMl, 90)
+  await check('seed fixtures never leak to unseeded cases', () => {
+    const mistaken = run.createCase({ id: 'mistaken', seed: 'recentFormula90' })
+    assert.equal(rows(mistaken, 'feedings').find(row => row.id === 'fee_seed_mistaken').amountMl, 90)
     const feed = run.createCase({ id: 'recent-feed', seed: 'recentFeedings' })
     const diaper = run.createCase({ id: 'recent-diaper', seed: 'recentDiapers' })
     assert.equal(rows(feed, 'feedings').filter(row => row.id.startsWith('fee_seed_recent_')).length, 9)
     assert.equal(rows(diaper, 'diapers').filter(row => row.id.startsWith('dia_seed_recent_')).length, 4)
     const fresh = run.createCase({ id: 'fresh' })
     assert.deepEqual(inputHashes(fresh.cwd), before)
-    assert.ok(!rows(fresh, 'feedings').some(row => row.id === 'fee_seed_c20'))
+    assert.ok(!rows(fresh, 'feedings').some(row => row.id === 'fee_seed_mistaken'))
+  })
+  await check('profile seeds rewrite only the private copy and pin a real month age', () => {
+    const empty = run.createCase({ id: 'profile-empty', seed: 'emptyProfile' })
+    const emptyDoc = JSON.parse(readFileSync(join(empty.db, 'profile.json'), 'utf8'))
+    assert.deepEqual(emptyDoc.baby, { name: null, birthDate: null, sex: null, feedingMode: null, allergies: null })
+    assert.equal(emptyDoc.updatedAt, null)
+    const pinned = run.createCase({ id: 'profile-pinned', seed: 'profile:2' })
+    const pinnedDoc = JSON.parse(readFileSync(join(pinned.db, 'profile.json'), 'utf8'))
+    const template = JSON.parse(readFileSync(join(ROOT, 'mock/db/profile.json'), 'utf8'))
+    assert.equal(pinnedDoc.baby.name, template.baby.name, '只钉生日，其余字段应保持模板原样')
+    assert.equal(pinnedDoc.baby.allergies, template.baby.allergies)
+    assert.equal(ageOf(pinnedDoc.baby.birthDate).months, 2)
+    assert.equal(summarize(pinnedDoc).focus.monthBand, '1-3')
+  })
+  await check('every corpus seed resolves; typos and double profile seeds are rejected', () => {
+    const cases = readFileSync(join(ROOT, 'corpus/cases.sample.jsonl'), 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line))
+    for (const c of cases) resolveSeeds(c)
+    assert.throws(() => resolveSeeds({ id: 'typo', seed: 'recentFeedingz' }), /未登记的 seed/)
+    assert.throws(() => resolveSeeds({ id: 'both', seed: ['emptyProfile', 'profile:6'] }), /同一文件只能播种一次/)
+    assert.throws(() => resolveSeeds({ id: 'number', seed: 42 }), /非空字符串/)
+    assert.throws(() => resolveSeeds({ id: 'far', seed: 'profile:30' }), /上限/)
   })
   await check('failed child retains private evidence without touching source or peers', () => {
     const hashesB = inputHashes(b.cwd)

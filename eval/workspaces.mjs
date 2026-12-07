@@ -65,50 +65,125 @@ export function createWorkspaces(sourceRoot) {
 }
 
 const iso8 = ms => new Date(ms + 8 * 3600e3).toISOString().replace('Z', '+08:00')
+/** 档案文档名（不含扩展名），与 readDoc/writeDoc 的 collection 口径一致。 */
+const PROFILE = 'profile'
+/** 档案月龄 seed 的上限：再大就不是宝宝了，写了多半是笔误。 */
+const PROFILE_MAX_MONTHS = 24
+/** 已登记的 seed 名字，只用于报错时提示可选项。 */
+const SEED_NAMES = 'emptyProfile / recentFormula90 / recentFeedings / recentDiapers / profile:<月龄>'
 
-/** Preserve the existing seeds; apply only to this case's private copy. */
-function seedCase(c, db) {
-  const now = Date.now()
-  function append(collection, records) {
-    const file = join(db, collection + '.json')
-    const data = JSON.parse(readFileSync(file, 'utf8'))
-    data.records.push(...records)
-    writeFileSync(file, JSON.stringify(data, null, 2) + '\n', 'utf8')
+function readDoc(db, collection) {
+  return JSON.parse(readFileSync(join(db, collection + '.json'), 'utf8'))
+}
+
+function writeDoc(db, collection, data) {
+  writeFileSync(join(db, collection + '.json'), JSON.stringify(data, null, 2) + '\n', 'utf8')
+}
+
+function appendFixture(db, collection, records) {
+  const data = readDoc(db, collection)
+  data.records.push(...records)
+  writeDoc(db, collection, data)
+}
+
+/** +08:00 下往前 n 个日历月的同一天；目标月没有这一天就取月末（1 月 31 日 → 2 月 28/29 日）。 */
+function monthsBefore(now, months) {
+  const [year, month, day] = iso8(now).slice(0, 10).split('-').map(Number)
+  const index = month - 1 - months
+  const targetYear = year + Math.floor(index / 12)
+  const targetMonth = ((index % 12) + 12) % 12 + 1
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate()
+  return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`
+}
+
+/** 按时间倒推的小时数生成时间字段，播种行与业务行用同一套写法。 */
+function atHoursAgo(now, hoursAgo, id, fields) {
+  const at = now - hoursAgo * 3600e3
+  return { id, createdAt: new Date(at).toISOString(), ...fields, happenedAt: iso8(at) }
+}
+
+/**
+ * 语料里的 `seed` 名 → 本用例私有 db 上的播种动作。
+ *
+ * 前提写进语料，脚本只做解释器：读一行语料就知道这一例跑在什么数据上，
+ * 新增用例不必回头改这里，也不会出现「按 c.id 分支」那种只有翻脚本才知道的隐含前提。
+ * `replaces` 标出整份重写的文件——同一文件被两个 seed 同时重写会互相覆盖，必须拒绝。
+ */
+function buildSeed(c, name) {
+  if (name === 'emptyProfile') {
+    return {
+      replaces: PROFILE,
+      // 五项全空：家长还没填过任何一项，验证模型不会自己编一个「两个月」。
+      apply: db => writeDoc(db, PROFILE, {
+        schemaVersion: 1,
+        doc: 'profile',
+        baby: { name: null, birthDate: null, sex: null, feedingMode: null, allergies: null },
+        updatedAt: null,
+        updatedBy: null,
+      }),
+    }
   }
-  if (c.id === 'c20') {
-    const at = now - 15 * 60e3
-    append('feedings', [{
-      id: 'fee_seed_c20', createdAt: new Date(at).toISOString(),
-      kind: 'formula', amountMl: 90, happenedAt: iso8(at),
-    }])
+  if (name === 'recentFormula90') {
+    // c20「刚才那次奶记错了」的被改对象：15 分钟前的 90ml 奶粉。
+    return {
+      apply: (db, now) => appendFixture(db, 'feedings',
+        [atHoursAgo(now, 0.25, 'fee_seed_mistaken', { kind: 'formula', amountMl: 90 })]),
+    }
   }
-  if (c.id === 'c40') {
-    // 档案整份清空：模拟家长还没填生日，验证模型不会自己编一个「两个月」。
-    writeFileSync(join(db, 'profile.json'), JSON.stringify({
-      schemaVersion: 1,
-      doc: 'profile',
-      baby: { name: null, birthDate: null, sex: null, feedingMode: null, allergies: null },
-      updatedAt: null,
-      updatedBy: null,
-    }, null, 2) + '\n', 'utf8')
-  }
-  if (c.seed === 'recentFeedings') {
+  if (name === 'recentFeedings') {
     const plan = [[4, 'formula', 90], [8, 'formula', 100], [12, 'breast', undefined],
       [28, 'formula', 95], [32, 'breast', undefined], [36, 'formula', 90],
       [52, 'formula', 100], [56, 'formula', 85], [60, 'breast', undefined]]
-    append('feedings', plan.map(([hoursAgo, kind, amountMl], index) => {
-      const at = now - hoursAgo * 3600e3
-      return { id: `fee_seed_recent_${index}`, createdAt: new Date(at).toISOString(), kind,
-        ...(amountMl === undefined ? {} : { amountMl }), happenedAt: iso8(at) }
-    }))
+    return {
+      apply: (db, now) => appendFixture(db, 'feedings', plan.map(([hoursAgo, kind, amountMl], index) =>
+        atHoursAgo(now, hoursAgo, `fee_seed_recent_${index}`, {
+          kind, ...(amountMl === undefined ? {} : { amountMl }),
+        }))),
+    }
   }
-  if (c.seed === 'recentDiapers') {
+  if (name === 'recentDiapers') {
     const plan = [[6, 'poop', 'yellow', 'soft'], [26, 'poop', 'yellow', 'soft'],
       [30, 'pee', undefined, undefined], [50, 'poop', 'green', 'watery']]
-    append('diapers', plan.map(([hoursAgo, kind, color, texture], index) => {
-      const at = now - hoursAgo * 3600e3
-      return { id: `dia_seed_recent_${index}`, createdAt: new Date(at).toISOString(), kind,
-        ...(color === undefined ? {} : { color }), ...(texture === undefined ? {} : { texture }), happenedAt: iso8(at) }
-    }))
+    return {
+      apply: (db, now) => appendFixture(db, 'diapers', plan.map(([hoursAgo, kind, color, texture], index) =>
+        atHoursAgo(now, hoursAgo, `dia_seed_recent_${index}`, {
+          kind, ...(color === undefined ? {} : { color }), ...(texture === undefined ? {} : { texture }),
+        }))),
+    }
   }
+  const months = /^profile:(\d{1,2})$/.exec(name)
+  if (months) {
+    const value = Number(months[1])
+    if (value > PROFILE_MAX_MONTHS) throw new Error(`${c.id}: profile:${value} 超出 ${PROFILE_MAX_MONTHS} 月龄上限`)
+    return {
+      replaces: PROFILE,
+      // 月龄是现算的：模板里写死生日，隔一两个月跑同一份语料就会测到另一个月龄。
+      // 钉到「今天满 n 个月」，其余字段保持模板原样。
+      apply: (db, now) => {
+        const doc = readDoc(db, PROFILE)
+        doc.baby.birthDate = monthsBefore(now, value)
+        doc.updatedAt = new Date(now).toISOString()
+        writeDoc(db, PROFILE, doc)
+      },
+    }
+  }
+  throw new Error(`${c.id}: 未登记的 seed "${name}"（可选 ${SEED_NAMES}）`)
+}
+
+/** 解析语料级 `seed`（字符串或字符串数组），名字必须已登记；同文件重复重写直接拒绝。 */
+export function resolveSeeds(c) {
+  const names = c.seed === undefined ? [] : [c.seed].flat()
+  const seeds = names.map(name => {
+    if (typeof name !== 'string' || !name) throw new Error(`${c.id}: seed 必须是非空字符串或字符串数组`)
+    return buildSeed(c, name)
+  })
+  const replaced = seeds.map(seed => seed.replaces).filter(Boolean)
+  if (new Set(replaced).size !== replaced.length) throw new Error(`${c.id}: 同一文件只能播种一次，实际 ${names.join('+')}`)
+  return seeds
+}
+
+/** 只往本用例的私有副本播种，正式 mock/db 与运行模板都不动。 */
+function seedCase(c, db) {
+  const now = Date.now()
+  for (const seed of resolveSeeds(c)) seed.apply(db, now)
 }

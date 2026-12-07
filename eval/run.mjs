@@ -24,7 +24,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createWorkspaces } from './workspaces.mjs'
+import { createWorkspaces, resolveSeeds } from './workspaces.mjs'
 import { parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -499,6 +499,15 @@ if (!DSH_CLI.includes('.asar') && !existsSync(DSH_CLI)) {
 }
 
 const allCases = readFileSync(CORPUS, 'utf8').trim().split(/\r?\n/).map(l => JSON.parse(l))
+// 语料级 seed 先全部解析一遍：名字拼错、同一文件重复播种都在跑第一例之前失败，
+// 不要花掉一次模型调用换一条「跑测执行失败」。
+try {
+  for (const c of allCases) resolveSeeds(c)
+} catch (error) {
+  console.error('[配置错误] ' + error.message)
+  console.error(`检查 ${CORPUS} 的 seed 字段。`)
+  process.exit(1)
+}
 const { cases, skipped } = selectCases(allCases, options)
 if (skipped.length) console.log(`跳过 ${skipped.length} 条${options.net ? '既非 net 组也不带 forbidWeb:true 的' : '网络'}用例（${skipped.length} skipped）：${skipped.map(c => c.id).join(', ')}`)
 if (cases.length === 0) {
