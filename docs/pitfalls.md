@@ -630,13 +630,21 @@ allowBuilds:
 
 ### P45 档案表单滚不动，最后几项落在屏幕外
 
-**症状与根因**：抽屉里放五项档案，`.sheet` 只给 `max-height`，表单用 `flex: 1`（等价 `flex-basis: auto`）。`max-height` 只夹住盒子，flex 子项仍按内容高度排布，于是表单撑出抽屉、被 `.phone` 的 `overflow: hidden` 裁掉；裁掉的部分既看不见也滚不到，滚轮和拖动都没有反应——`overflow-y: auto` 的容器根本没被压到需要滚的高度。
+**症状与根因**：抽屉里放五项档案，`.sheet` 只给 `max-height`，表单用 `flex: 1`（等价 `flex-basis: auto`）。`max-height` 只夹住盒子，flex 子项仍按内容高度排布，于是表单撑出抽屉、被 `.phone` 的 `overflow: hidden` 裁掉；裁掉的部分既看不见也滚不到，滚轮和拖动全都没反应——`overflow-y: auto` 的容器根本没被压到需要滚的高度。
 
-**处置**：三处一起改才生效：① `.sheet` 给确定高度 `height: 88%`（并同步 `max-height`，否则被基础样式 72% 夹住）；② `.sheet-form` 用 `flex: 1 1 0%`，basis 必须是 0；③ 容器补 `overflow: hidden` 防止溢出被子项顶开。判断是否修好不用看像素——把焦点 Tab 到最后一项，能被 `scrollIntoView` 带进可视区就是真滚动。
+**处置**：试过 `height: 88%`（必须同时写 `max-height`，否则被基础样式 72% 夹住）、`flex: 1 1 0%` 加 `min-height: 0`，两版都还是撑出去。最后一刀切干净：**不要再让表单当滚动容器**，改成整个抽屉滚动、头尾各自 `position: sticky`——
 
-**出处**：2026-12-07 `app/web/style.css` `#profileMask .sheet`；只加 `height` 不加 `max-height` 时，实测抽屉反而更矮（72% 生效）。
+```css
+#profileMask .sheet { display: block; height: 88%; max-height: 88%; overflow-y: auto; }
+#profileMask .sheet-head { position: sticky; top: 0; background: var(--surface); }
+#profileMask .sheet-foot { position: sticky; bottom: 0; background: var(--surface); }
+```
 
-**原则**：flex 容器里想滚动，先给它确定高度，再把子项 basis 归零。`max-height + flex:1` 是"看起来限制了其实没有"的经典假象。
+抽屉是绝对定位元素，自己有确定高度，做唯一滚动容器没有歧义。
+
+**出处**：2026-12-07 `app/web/style.css`；三版之间唯一可靠的判断信号是抽屉右边缘有没有出现滚动条缩略——出现了才是真的可滚。
+
+**原则**：嵌套 flex 里"让中间那块滚"比"让整块滚"脆得多。表单这类高度不定的内容，优先整体滚动 + 头尾吸附，别指望 `max-height + flex` 组合。
 
 ### P46 档案同时被页面和 agent 写
 

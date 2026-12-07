@@ -490,12 +490,21 @@ body { overflow: hidden; }
 }
 
 /* ---- 宝宝档案表单 ----
-   五项都在一个半屏抽屉里填完，所以比历史抽屉高一些；
-   字段按小程序表单的常规排法：标签在上、控件在下、一行一个。 */
-/* 用 height 而不是 max-height：max-height 只夹住盒子，flex 子项仍按内容高度排布，
-   结果表单超出手机屏被裁掉且滚动条不生效（实测：勾选框落在屏幕外，滚不动）。
-   max-height 必须一起写，否则会被基础 .sheet 的 72% 夹住。 */
-#profileMask .sheet { height: 88%; max-height: 88%; overflow: hidden; }
+   五项在一个半屏抽屉里填完，比历史抽屉高一些；
+   字段按小程序表单的常规排法：标签在上、控件在下、一行一个。
+
+   滚动交给整个抽屉，不再让表单自己滚：抽屉是绝对定位的，它自己有确定高度，
+   做成唯一滚动容器最稳。试过 max-height + flex:1 和 height + flex:1 1 0%，
+   两种都会让表单按内容撑高、撑出抽屉被裁掉，滚轮和拖动全都没反应（P45）。
+   头尾各自 sticky，滚动时标题和保存按钮都留在原位。 */
+#profileMask .sheet {
+  display: block;
+  height: 88%;
+  max-height: 88%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#profileMask .sheet-head { position: sticky; top: 0; z-index: 2; background: var(--surface); }
 .sheet-note {
   margin-left: auto;
   margin-right: 10px;
@@ -503,15 +512,14 @@ body { overflow: hidden; }
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
-/* flex-basis 必须是 0，不能是 auto：auto 会让表单按内容撑高、撑出抽屉再被裁掉，
-   滚动条永远不出现（实测勾选框落在屏幕外，滚轮和拖动都无效）。 */
-.sheet-form {
-  flex: 1 1 0%;
+#profileMask .sheet-form {
+  display: block;
+  flex: none;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 12px var(--pad) 14px;
+  overflow: visible;
+  padding: 12px var(--pad) 6px;
 }
+#profileMask .sheet-foot { z-index: 2; }
 .field { display: block; margin-bottom: 14px; }
 .field-label {
   display: block;
