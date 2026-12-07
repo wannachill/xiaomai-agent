@@ -72,6 +72,28 @@ app/data/sessions/<sessionId>.json   # {id, title, createdAt, updatedAt, message
 
 接口：`GET /api/sessions`、`GET /api/sessions/<id>`、`DELETE /api/sessions/<id>`。`app/data/` 已在 `.gitignore` 里。
 
+## 宝宝档案
+
+右上角「档案」打开表单，五项：姓名、生日、性别、喂养方式、过敏。这是**家长手填的权威数据**，不是模型从对话里总结的记忆——所以 agent 侧只有一个只读工具，写入口只有这一个。
+
+```
+mock/db/profile.json     # 单例文档，不是 records 数组
+```
+
+**三态过敏，前端必须原样保住**：
+
+| 值 | 含义 | 助理的行为 |
+|---|---|---|
+| `null` | 还没问过 | 不许说「没有过敏」，不给确定性喂养结论 |
+| `[]` | 已确认没有 | 可以按常规建议 |
+| `[{kind, note?}]` | 有过敏 | 喂养/辅食/转奶建议必须先避开并点明 |
+
+同一份语义在 `spec/tools.json` 的 `profile` 节定义，页面表单、`read_profile`、`lint-db` 都从那里取，不各写一份。月龄不落库：档案只存 `birthDate`，`age` 由宿主按 +08:00 现算（`days / weeks / months / monthDays`），所以第二天不会过期。
+
+接口：`GET /api/profile`、`PUT /api/profile`。PUT 是**合并语义**（只改传上来的字段，没传的保持原值，要清空必须显式给 `null`），校验失败返回 400 并带上 `errors` 数组。
+
+**为什么只让 BFF 写**：`storage.js` 的集合是整文件读改写，没有锁；档案若同时被插件进程和 BFF 写，会丢更新。落盘另外走 `tmp + rename`，避免半截 JSON。见 `docs/pitfalls.md` P46。
+
 ## 记录卡片的文案
 
 BFF 只搬字段，枚举翻译在前端 `app/web/app.js` 的 `cardView()`：

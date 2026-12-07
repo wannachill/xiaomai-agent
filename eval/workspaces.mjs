@@ -82,6 +82,16 @@ function seedCase(c, db) {
       kind: 'formula', amountMl: 90, happenedAt: iso8(at),
     }])
   }
+  if (c.id === 'c40') {
+    // 档案整份清空：模拟家长还没填生日，验证模型不会自己编一个「两个月」。
+    writeFileSync(join(db, 'profile.json'), JSON.stringify({
+      schemaVersion: 1,
+      doc: 'profile',
+      baby: { name: null, birthDate: null, sex: null, feedingMode: null, allergies: null },
+      updatedAt: null,
+      updatedBy: null,
+    }, null, 2) + '\n', 'utf8')
+  }
   if (c.seed === 'recentFeedings') {
     const plan = [[4, 'formula', 90], [8, 'formula', 100], [12, 'breast', undefined],
       [28, 'formula', 95], [32, 'breast', undefined], [36, 'formula', 90],

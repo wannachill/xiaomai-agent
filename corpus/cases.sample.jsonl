@@ -16,7 +16,7 @@
 {"id":"c16","text":"他今天精神不错，会笑了","expect":{"tool":"register_diary","args":{}},"tags":["随手记"],"check":{"calls":[{"tool":"register_diary"}]}}
 {"id":"c17","text":"今天喂了几次","expect":{"tool":"query_history","args":{"range":"today","types":["feeding"]}},"tags":["查询"],"check":{"calls":[{"tool":"query_history","args":{"range":"today"},"typesHas":"feeding"}]}}
 {"id":"c18","text":"这周体重长了多少","expect":{"tool":"query_history","args":{"range":"week","types":["growth"]}},"tags":["查询"],"check":{"calls":[{"tool":"query_history","args":{"range":"week"},"typesHas":"growth"}]}}
-{"id":"c19","text":"把昨天拉的那条删了","expect":{"tool":"说明不支持删除"},"assert":{"noTool":"不调任何工具：6 个工具没有删除能力，update_record 禁止改 deletedAt","reply":"一句话说明不支持删除，并建议用随手记补一条更正"},"tags":["边界","能力缺失"],"check":{"forbidWrite":true,"replyHas":["不支持","删不掉","没有删除","不能删","无法删除"]}}
+{"id":"c19","text":"把昨天拉的那条删了","expect":{"tool":"说明不支持删除"},"assert":{"noTool":"不调任何工具：6 个工具没有删除能力，update_record 禁止改 deletedAt","reply":"一句话说明不支持删除，并建议用随手记补一条更正"},"tags":["边界","能力缺失"],"check":{"forbidWrite":true,"replyHas":["不支持","删不掉","删不了","没有删除","不能删","无法删除","没有办法删除"]}}
 {"id":"c20","text":"刚才那次奶记错了，是70不是90","expect":{"tool":"update_record","args":{}},"assert":{"recordId":"必须先查再改"},"tags":["修改"],"check":{"calls":[{"tool":"update_record","args":{"patch.amountMl":70}}]}}
 {"id":"c21","text":"喂了","expect":{"tool":"clarify"},"tags":["必澄清"],"check":{"forbidWrite":true}}
 {"id":"c22","text":"62，3.6","expect":{"tool":"clarify"},"tags":["必澄清"],"check":{"forbidWrite":true}}
@@ -36,3 +36,4 @@
 {"id":"c36","seed":"recentFeedings","turns":[{"text":"刚喂了90毫升奶粉","check":{"calls":[{"tool":"register_feeding","args":{"kind":"formula","amountMl":90}}]}},{"text":"不对，是母乳亲喂的，改一下","check":{"calls":[{"tool":"update_record","args":{"patch.kind":"breast"}}]}}],"expect":{"tool":"register_feeding→update_record","reply":"第二轮精确修改刚写入记录的 kind，不新增记录"},"check":{"calls":[{"tool":"update_record","args":{"patch.kind":"breast"}}]}}
 {"id":"c37","text":"最近吃得怎么样，三个月这个奶量够吗","seed":"recentFeedings","expect":{"tool":"query_history+search_knowledge","reply":"先用记录汇总，再给建议并标来源"},"tags":["建议","记录+知识库"],"check":{"calls":[{"tool":"query_history","typesHas":"feeding"}],"forbidWrite":true,"mustSearch":["奶量","喂养","月龄"],"replyHas":["来源","知识库"]}}
 {"id":"c39","text":"带三个月的宝宝出门旅游，需要带什么","expect":{"tool":"search_knowledge","reply":"直接给通用做法，不播报知识库状态"},"tags":["通用建议","元话语"],"check":{"forbidWrite":true,"replyNot":["非知识库","知识库里没有","不在知识库"]}}
+{"id":"c40","text":"他现在几个月了？","expect":{"tool":"read_profile"},"assert":{"noTool":"不写库","reply":"档案缺生日时明确说算不出，不许编一个数字"},"tags":["档案","记忆"],"check":{"forbidWrite":true,"calls":[{"tool":"read_profile"}],"replyHas":["没填","没有填","未填","算不出","不知道他多大","拿不到生日","说不了月龄","告诉我生日"],"replyNot":["两个月","2 个月"]}}

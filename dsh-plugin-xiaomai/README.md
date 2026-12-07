@@ -13,6 +13,7 @@
 | `time.js` | 执行时解析 now 哨兵，日界与输出固定 +08:00 |
 | `records.js` | 插入、单位兜底、精确 recordId 更正；禁止改 id/deletedAt/deletedReason |
 | `query.js` | 时间筛选及宿主汇总：总量、日分布、间隔、便便分布、最新生长值 |
+| `profile.js` | 只读的宝宝档案：五项校验、月龄现算、原子写（写只给 BFF，插件不写） |
 | `knowledge-text.js` | Markdown 解析、分块、切词、摘要 |
 | `knowledge.js` | 文件指纹缓存、BM25 排序、按 docId 读全文 |
 | `client.js` | 工具卡片字段规格、专用覆盖及回合汇总 |

@@ -13,7 +13,7 @@ const sheetList = document.getElementById('historyList')
 const sheetClose = document.getElementById('sheetClose')
 
 const SESSION_KEY = 'xiaomai.sessionId'
-const HINT_HTML = '记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「三个月该练趴还是翻身」。'
+const HINT_HTML = '记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「现在该练趴还是翻身」。'
 
 let sessionId = localStorage.getItem(SESSION_KEY) || null
 let busy = false
@@ -499,7 +499,206 @@ async function openSession (id) {
 historyBtn.addEventListener('click', showHistory)
 sheetClose.addEventListener('click', closeSheet)
 sheetMask.addEventListener('click', event => { if (event.target === sheetMask) closeSheet() })
-document.addEventListener('keydown', event => { if (event.key === 'Escape' && !sheetMask.hidden) closeSheet() })
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return
+  if (!profileMask.hidden) closeProfile()
+  else if (!sheetMask.hidden) closeSheet()
+})
+
+/* ---------------- 宝宝档案 ----------------
+   五项由家长手填，落 mock/db/profile.json；助理侧只有一个只读工具 read_profile，
+   不从这个页面以外的地方写入（两个进程同时整文件覆盖会丢更新，见 server.mjs 注释）。
+   过敏是三态，前端必须原样保住：
+     null = 还没问过（助理不许据此说"没有过敏"）
+     []   = 已确认没有
+     [{kind}] = 有过敏，喂养建议要避开 */
+
+const PROFILE_SEEN = 'xiaomai.profileSeen'
+const profileBtn = document.getElementById('profileBtn')
+const profileMask = document.getElementById('profileMask')
+const profileForm = document.getElementById('profileForm')
+const profileCloseBtn = document.getElementById('profileClose')
+const pfName = document.getElementById('pfName')
+const pfBirth = document.getElementById('pfBirth')
+const pfSex = document.getElementById('pfSex')
+const pfFeed = document.getElementById('pfFeed')
+const pfAllergy = document.getElementById('pfAllergy')
+const pfAllergyNote = document.getElementById('pfAllergyNote')
+const pfNoAllergy = document.getElementById('pfNoAllergy')
+const pfState = document.getElementById('pfState')
+const pfAge = document.getElementById('pfAge')
+
+const SEX_LABEL = { male: '男', female: '女' }
+const FEED_LABEL = { breast: '母乳', formula: '配方奶', mixed: '混合' }
+const ALLERGY_LABEL = { cow_milk_protein: '牛奶蛋白', egg: '鸡蛋', peanut: '花生', soy: '大豆', wheat: '小麦', fish: '鱼', shellfish: '甲壳类', other: '其他' }
+const ALLERGY_HINT = {
+  none: '不勾「没有过敏」、也不选任何一项 = 还没问过，助理不会据此下结论。',
+  clear: '已标记为没有过敏，助理可以给常规建议。',
+  some: '助理在喂养和辅食建议里会避开这些。',
+}
+
+function buildChips (box, labels, onPick) {
+  box.innerHTML = ''
+  for (const [value, label] of Object.entries(labels)) {
+    const chip = el('button', 'chip', label)
+    chip.type = 'button'
+    chip.dataset.value = value
+    chip.addEventListener('click', () => { onPick(chip); syncAllergyHint() })
+    box.appendChild(chip)
+  }
+}
+
+/** 单选组：点已选中的再点一次 = 取消，避免"选错了改不回去"。 */
+function pickSingle (box) {
+  return chip => {
+    const wasOn = chip.classList.contains('on')
+    box.querySelectorAll('.chip').forEach(node => node.classList.remove('on'))
+    if (!wasOn) chip.classList.add('on')
+  }
+}
+
+function pickMulti (chip) { chip.classList.toggle('on') }
+
+function selectedOf (box) {
+  const node = box.querySelector('.chip.on')
+  return node ? node.dataset.value : null
+}
+
+function setSelected (box, value) {
+  box.querySelectorAll('.chip').forEach(chip => chip.classList.toggle('on', chip.dataset.value === value))
+}
+
+function setAllergyDisabled (disabled) {
+  pfAllergy.querySelectorAll('.chip').forEach(chip => { chip.disabled = disabled })
+  pfAllergyNote.disabled = disabled
+}
+
+function syncAllergyHint () {
+  const hint = document.getElementById('pfHint')
+  if (!hint) return
+  const some = pfAllergy.querySelectorAll('.chip.on').length > 0
+  hint.textContent = pfNoAllergy.checked ? ALLERGY_HINT.clear : some ? ALLERGY_HINT.some : ALLERGY_HINT.none
+}
+
+function ageText (age) {
+  if (!age) return '生日未填'
+  if (age.months < 1) return age.days + ' 天 · ' + age.weeks + ' 周'
+  return age.months + ' 个月 ' + age.monthDays + ' 天'
+}
+
+function applyProfile (payload) {
+  const baby = payload.baby || {}
+  pfName.value = baby.name || ''
+  pfBirth.value = baby.birthDate || ''
+  setSelected(pfSex, baby.sex)
+  setSelected(pfFeed, baby.feedingMode)
+  const list = baby.allergies
+  pfNoAllergy.checked = Array.isArray(list) && list.length === 0
+  pfAllergy.querySelectorAll('.chip').forEach(chip => chip.classList.remove('on'))
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      const chip = pfAllergy.querySelector('[data-value="' + item.kind + '"]')
+      if (chip) chip.classList.add('on')
+    }
+  }
+  const other = Array.isArray(list) ? list.find(item => item.kind === 'other' && item.note) : null
+  pfAllergyNote.value = other ? other.note : ''
+  setAllergyDisabled(pfNoAllergy.checked)
+  syncAllergyHint()
+  pfAge.textContent = ageText(payload.age)
+  pfState.classList.remove('bad')
+  pfState.textContent = ''
+}
+
+async function loadProfile () {
+  try {
+    const response = await fetch('./api/profile')
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok || !payload.ok) throw new Error(payload.reason || '档案读不到')
+    applyProfile(payload)
+  } catch (error) {
+    pfState.classList.add('bad')
+    pfState.textContent = '档案读不到：' + error.message
+  }
+}
+
+function openProfile () {
+  profileMask.hidden = false
+  requestAnimationFrame(() => profileMask.classList.add('show'))
+  loadProfile()
+}
+
+function closeProfile () {
+  profileMask.classList.remove('show')
+  setTimeout(() => { profileMask.hidden = true }, 180)
+  localStorage.setItem(PROFILE_SEEN, '1')
+}
+
+/** 把表单读成 baby 对象。空字符串一律归一成 null，由服务端做进一步校验。 */
+function collectProfile () {
+  const baby = {
+    name: pfName.value.trim() || null,
+    birthDate: pfBirth.value || null,
+    sex: selectedOf(pfSex),
+    feedingMode: selectedOf(pfFeed),
+  }
+  if (pfNoAllergy.checked) {
+    baby.allergies = []
+  } else {
+    const kinds = [...pfAllergy.querySelectorAll('.chip.on')].map(chip => chip.dataset.value)
+    baby.allergies = kinds.length === 0 ? null : kinds.map(kind => {
+      if (kind !== 'other') return { kind }
+      const note = pfAllergyNote.value.trim()
+      return note ? { kind, note } : { kind }
+    })
+  }
+  return baby
+}
+
+buildChips(pfSex, SEX_LABEL, pickSingle(pfSex))
+buildChips(pfFeed, FEED_LABEL, pickSingle(pfFeed))
+buildChips(pfAllergy, ALLERGY_LABEL, pickMulti)
+pfNoAllergy.addEventListener('change', () => {
+  if (pfNoAllergy.checked) pfAllergy.querySelectorAll('.chip.on').forEach(chip => chip.classList.remove('on'))
+  setAllergyDisabled(pfNoAllergy.checked)
+  syncAllergyHint()
+})
+profileBtn.addEventListener('click', openProfile)
+profileCloseBtn.addEventListener('click', closeProfile)
+profileMask.addEventListener('click', event => { if (event.target === profileMask) closeProfile() })
+
+profileForm.addEventListener('submit', async event => {
+  event.preventDefault()
+  const save = profileForm.querySelector('.btn-primary')
+  save.disabled = true
+  pfState.classList.remove('bad')
+  pfState.textContent = '保存中…'
+  try {
+    const response = await fetch('./api/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baby: collectProfile() }),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok || !payload.ok) throw new Error(payload.reason || ('保存失败（HTTP ' + response.status + '）'))
+    applyProfile(payload)
+    pfState.textContent = '已保存'
+    toast('档案已保存')
+  } catch (error) {
+    pfState.classList.add('bad')
+    pfState.textContent = error.message
+  } finally {
+    save.disabled = false
+  }
+})
+
+/** 首次进来先看一眼：生日没填就在「档案」上点个提醒，并自动引导一次。
+ *  只引导一次（记住 flag），免得以后每次打开都被表单挡住聊天。 */
+fetch('./api/profile').then(response => response.json()).then(payload => {
+  if (!payload.ok || payload.baby.birthDate) return
+  profileBtn.classList.add('need')
+  if (!localStorage.getItem(PROFILE_SEEN)) setTimeout(openProfile, 900)
+}).catch(() => {})
 
 /* ---------------- 语音输入 ----------------
    流式优先：PCM 16k 逐 100ms 一帧 → WebSocket → 服务端两遍（流式抢延迟、SenseVoice 纠错）

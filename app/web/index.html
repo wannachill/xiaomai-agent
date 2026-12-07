@@ -22,6 +22,7 @@
           <div class="nav-sub">一迈一记 · 家庭喂养助手</div>
         </div>
         <div class="nav-actions">
+          <button class="nav-btn ghost" id="profileBtn" title="宝宝档案">档案</button>
           <button class="nav-btn ghost" id="historyBtn" title="查看历史对话">历史</button>
           <button class="nav-btn" id="newChat" title="开始新对话">新对话</button>
         </div>
@@ -30,7 +31,7 @@
       <main class="chat" id="list" aria-live="polite">
         <div class="dayline"><span>今天</span></div>
         <div class="hint" id="hint">
-          记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「三个月该练趴还是翻身」。
+          记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「现在该练趴还是翻身」。
         </div>
       </main>
 
@@ -57,6 +58,45 @@
             <button class="sheet-close" id="sheetClose">关闭</button>
           </div>
           <div class="sheet-list" id="historyList"></div>
+        </div>
+      </div>
+      <!-- 宝宝档案：家长手填的权威数据，助理只读 -->
+      <div class="sheet-mask" id="profileMask" hidden>
+        <div class="sheet" role="dialog" aria-modal="true" aria-label="宝宝档案">
+          <div class="sheet-head">
+            <span class="sheet-title">宝宝档案</span>
+            <span class="sheet-note" id="pfAge"></span>
+            <button class="sheet-close" id="profileClose">关闭</button>
+          </div>
+          <form class="sheet-form" id="profileForm" novalidate>
+            <label class="field">
+              <span class="field-label">姓名</span>
+              <input class="field-input" id="pfName" maxlength="12" placeholder="小名就行，比如小麦" autocomplete="off">
+            </label>
+            <label class="field">
+              <span class="field-label">生日</span>
+              <input class="field-input" id="pfBirth" type="date">
+            </label>
+            <div class="field">
+              <span class="field-label">性别</span>
+              <div class="chips" id="pfSex"></div>
+            </div>
+            <div class="field">
+              <span class="field-label">喂养方式</span>
+              <div class="chips" id="pfFeed"></div>
+            </div>
+            <div class="field">
+              <span class="field-label">过敏</span>
+              <div class="chips" id="pfAllergy"></div>
+              <input class="field-input" id="pfAllergyNote" maxlength="40" placeholder="其他过敏原（选了「其他」再填）" autocomplete="off">
+              <label class="check"><input type="checkbox" id="pfNoAllergy"> 已确认没有过敏</label>
+              <p class="field-hint" id="pfHint">不勾「没有过敏」、也不选任何一项 = 还没问过，助理不会据此下结论。</p>
+            </div>
+            <div class="sheet-foot">
+              <span class="save-state" id="pfState"></span>
+              <button type="submit" class="btn-primary">保存</button>
+            </div>
+          </form>
         </div>
       </div>
     </div>

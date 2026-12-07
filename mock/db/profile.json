@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "doc": "profile",
+  "baby": {
+    "name": "小麦",
+    "birthDate": "2026-10-07",
+    "sex": "male",
+    "feedingMode": "formula",
+    "allergies": null
+  },
+  "updatedAt": "2026-12-07T07:33:53.704Z",
+  "updatedBy": "page"
+}

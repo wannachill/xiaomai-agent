@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "updatedAt": "2026-12-03",
+  "version": 4,
+  "updatedAt": "2026-12-07",
   "note": "小迈工具的唯一真源。桌面版验证与云函数上线都从这里取，不得各自维护一份。时间类参数支持相对哨兵（now / now-30m / now-2h / now-1d），由宿主在落地那一刻解析成 +08:00 的 ISO 8601：模型上下文里的当前时间是会话建立时的旧值，不可用于换算。知识类工具只读，知识库是工作区 knowledge/ 下家长自维护的 Markdown。",
   "knowledge": {
     "dir": "knowledge",
@@ -10,6 +10,50 @@
       ".txt"
     ],
     "conventions": "一篇讲一件事；frontmatter 可写 title/tags/updated；文件名以 _ 开头表示草稿，不索引；README.md 不索引。改完文件下一次检索即生效，无需重启。"
+  },
+  "profile": {
+    "file": "profile.json",
+    "doc": "profile",
+    "note": "宝宝档案是家长在页面手填的权威数据，五项字段与枚举的真源就在这里：页面表单、read_profile 工具、lint-db 都从这里取，不得各自维护。null 表示「还没问过」；allergies 只有明确为空数组 [] 才表示「确认没有过敏」——这两件事在医疗建议上完全不同。月龄不落库，一律由 birthDate 现算。",
+    "fields": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 12,
+        "label": "姓名"
+      },
+      "birthDate": {
+        "type": "string",
+        "format": "date",
+        "label": "生日"
+      },
+      "sex": {
+        "type": "string",
+        "enum": ["male", "female"],
+        "label": "性别"
+      },
+      "feedingMode": {
+        "type": "string",
+        "enum": ["breast", "formula", "mixed"],
+        "label": "喂养方式"
+      },
+      "allergies": {
+        "type": "array",
+        "label": "过敏",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["cow_milk_protein", "egg", "peanut", "soy", "wheat", "fish", "shellfish", "other"]
+            },
+            "note": { "type": "string", "maxLength": 40 }
+          }
+        }
+      }
+    }
   },
   "tools": [
     {
@@ -319,6 +363,15 @@
             "description": "也可以给相对路径，如 feeding/01-奶量参考.md"
           }
         }
+      }
+    },
+    {
+      "name": "read_profile",
+      "description": "读宝宝档案（姓名、生日、性别、喂养方式、过敏）。回答任何涉及月龄、奶量、辅食、过敏、生长判断的问题前必须先调用；没读过就说不知道宝宝多大，不许凭印象。返回的 age 是宿主按 +08:00 算好的天数/周数/满月数，直接用它，不要自己换算月龄。missing 是没填的字段：缺生日就不谈月龄，缺过敏史就不给确定性的喂养结论。allergies 为 null 表示还没问过，绝不能当成没有过敏；只有 [] 才是明确无过敏。档案由家长在页面填写，你只读，不要试图修改。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
       }
     }
   ]

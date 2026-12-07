@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { PROFILE_SPEC, normalizeBaby } from '../dsh-plugin-xiaomai/profile.js'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DB = join(ROOT, 'mock/db')
@@ -95,7 +96,36 @@ function validateDb(dbDir, specPath = SPEC) {
     })
     for (const [day, count] of dates) if (count > 30) warnings.push(contract.collection + '.json: ' + day + ' 有 ' + count + ' 条记录，可能混入跑测数据')
   }
+  validateProfile(dbDir, errors, warnings)
   return { errors, warnings }
+}
+
+/**
+ * 档案是单例文档（不是 records 数组），所以单独一支校验，不能套上面的集合循环。
+ * 字段与枚举仍走 profile.js，避免这里和工具各写一份规则。
+ */
+function validateProfile(dbDir, errors, warnings) {
+  const file = join(dbDir, PROFILE_SPEC.file)
+  let doc
+  try { doc = JSON.parse(readFileSync(file, 'utf8')) } catch (error) {
+    if (error?.code === 'ENOENT') { warnings.push(PROFILE_SPEC.file + ': 档案还没创建，read_profile 会返回全部未填'); return }
+    errors.push(PROFILE_SPEC.file + ': JSON 读取失败: ' + error.message)
+    return
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) { errors.push(PROFILE_SPEC.file + ': 顶层必须是对象'); return }
+  if (doc.doc !== PROFILE_SPEC.doc) errors.push(PROFILE_SPEC.file + ': doc 应为 ' + PROFILE_SPEC.doc)
+  if (doc.updatedAt !== null && doc.updatedAt !== undefined && !isIsoAny(doc.updatedAt)) {
+    errors.push(PROFILE_SPEC.file + ': updatedAt 必须是可解析的 ISO 8601 时间（Z 或 +08:00）')
+  }
+  if (doc.updatedBy !== null && doc.updatedBy !== undefined && typeof doc.updatedBy !== 'string') {
+    errors.push(PROFILE_SPEC.file + ': updatedBy 必须是字符串')
+  }
+  const { errors: fieldErrors } = normalizeBaby(doc.baby)
+  for (const line of fieldErrors) errors.push(PROFILE_SPEC.file + ': ' + line)
+  if (doc.baby && typeof doc.baby === 'object') {
+    const missing = Object.keys(PROFILE_SPEC.fields).filter(key => !Object.hasOwn(doc.baby, key))
+    if (missing.length) errors.push(PROFILE_SPEC.file + ': baby 缺少字段 ' + missing.join(', ') + '（未填也要显式写 null）')
+  }
 }
 
 function sampleValue(field, schema) {
@@ -125,6 +155,14 @@ function runSelfTest() {
     const feedings = JSON.parse(readFileSync(join(dir, 'feedings.json'), 'utf8'))
     feedings.records.push({ ...feedings.records[0], amountMl: '90', happenedAt: '2026-12-06T04:00:00Z', kind: '__invalid_enum__' })
     writeFileSync(join(dir, 'feedings.json'), JSON.stringify(feedings))
+    // 档案：故意多写一个 nickname，校验必须拦下来；其余四项合法，不该被误伤。
+    writeFileSync(join(dir, PROFILE_SPEC.file), JSON.stringify({
+      schemaVersion: 1,
+      doc: PROFILE_SPEC.doc,
+      baby: { name: '小麦', birthDate: '2026-10-07', sex: 'male', feedingMode: 'formula', allergies: null, nickname: 'x' },
+      updatedAt: '2026-12-07T02:00:00.000Z',
+      updatedBy: 'seed',
+    }))
     const result = validateDb(dir)
     const detected = {
       numericString: result.errors.some(line => line.includes('amountMl') && line.includes('number')),
@@ -132,6 +170,7 @@ function runSelfTest() {
       invalidEnum: result.errors.some(line => line.includes('kind') && line.includes('enum')),
       // 反向断言：审计时间用 Z 不该报错，否则真实库会被全量误伤。
       auditZAccepted: !result.errors.some(line => line.includes('createdAt')),
+      profileFieldRejected: result.errors.some(line => line.includes(PROFILE_SPEC.file) && line.includes('nickname')),
     }
     console.log('self-test fixtures: ' + JSON.stringify(detected))
     if (Object.values(detected).some(value => !value)) { console.error('self-test failed: expected all checks to hold'); return 0 }

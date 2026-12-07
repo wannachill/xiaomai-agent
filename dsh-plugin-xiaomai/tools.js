@@ -1,5 +1,6 @@
 /** Output views and handlers; input contracts come exclusively from spec. */
 import { readKnowledge, searchKnowledge } from './knowledge.js'
+import { readProfile, summarize } from './profile.js'
 import { insertRecord, updateRecord } from './records.js'
 import { queryHistory } from './query.js'
 
@@ -76,12 +77,29 @@ const readOutput = {
   },
 }
 
+/** `read_profile` 的成功返回值 schema。 */
+const profileOutput = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ok: { type: 'boolean', description: 'true 表示读取成功（档案没填也算成功）' },
+    tool: { type: 'string', description: '本次调用的工具名' },
+    filled: { type: 'boolean', description: '五项是否都已填写' },
+    missing: { type: 'array', items: { type: 'string' }, description: '没填的字段名；缺生日就不谈月龄，缺过敏史就不给确定性结论' },
+    baby: { type: 'json', description: '五项原始值；null 表示还没问过，allergies 为 [] 才表示明确无过敏' },
+    age: { type: 'json', description: '宿主按 +08:00 算好的 { days, weeks, months, monthDays }；生日没填时为 null，禁止自己换算' },
+    updatedAt: { type: 'json', description: '档案最后修改时间；null 表示还没保存过（不能声明成 string，空白档案会直接让工具报错）' },
+  },
+}
+
 export const toolHandlers = {
   register_feeding: { output: registerOutput, run: (a, d) => insertRecord('register_feeding', a, d) },
   register_growth: { output: registerOutput, run: (a, d) => insertRecord('register_growth', a, d) },
   register_diaper: { output: registerOutput, run: (a, d) => insertRecord('register_diaper', a, d) },
   register_diary: { output: registerOutput, run: (a, d) => insertRecord('register_diary', a, d) },
   query_history: { output: queryOutput, run: queryHistory },
+  read_profile: { output: profileOutput,
+    run: async (_args, dir) => ({ ok: true, tool: 'read_profile', ...summarize(await readProfile(dir)) }) },
   update_record: { output: updateOutput, run: updateRecord },
   search_knowledge: { output: searchOutput, knowledge: true,
     run: async (args, dir) => ({ ok: true, tool: 'search_knowledge', ...await searchKnowledge(dir, args.query, args.topK) }) },

@@ -24,6 +24,7 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
 import { mergeSources, parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
+import { normalizeBaby, readProfile, summarize, writeProfile } from '../dsh-plugin-xiaomai/profile.js'
 import * as localAsr from '../lib/local-asr.mjs'
 import * as streamingAsr from '../lib/streaming-asr.mjs'
 import { handleUpgrade } from '../lib/ws.mjs'
@@ -46,6 +47,8 @@ const DSH_CLI = process.env.DSH_CLI ||
   'D:/appDownload/DeepSeekHarness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'
 const TURN_TIMEOUT_MS = Number(process.env.TURN_TIMEOUT_MS || 180000)
 const CHAT_PATCH = process.env.CHAT_PATCH || join(APP, 'overlay.yml')
+/** 数据库目录：档案只在这里读写，插件那边只读。 */
+const DB_DIR = join(ROOT, 'mock/db')
 
 /* ---- 语音转写：本地优先，云端可选 ----
  * 默认走本机 SenseVoice（lib/local-asr.mjs）：模型与 dsh 的语音输入插件共用一份
@@ -604,6 +607,32 @@ const server = createServer(async (req, res) => {
       return json(res, removed ? 200 : 404, { ok: removed })
     }
   }
+  /* 宝宝档案：家长在页面手填，agent 侧只有一个只读工具。
+     写入口只在这里，因为插件和 BFF 是两个进程，同时对同一个 JSON 做整文件覆盖会丢更新。 */
+  if (url.pathname === '/api/profile') {
+    if (req.method === 'GET') {
+      return json(res, 200, { ok: true, ...summarize(await readProfile(DB_DIR)) })
+    }
+    if (req.method === 'PUT') {
+      let payload
+      try { payload = JSON.parse(await readBody(req)) } catch {
+        return json(res, 400, { ok: false, reason: '请求体不是 JSON' })
+      }
+      const patch = payload && payload.baby
+      if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+        return json(res, 400, { ok: false, reason: 'baby 必须是对象' })
+      }
+      // 合并语义：只改传上来的字段，没传的保持原值。要清空必须显式给 null，
+      // 这样前端漏传一个字段不会把档案悄悄擦掉。
+      const current = await readProfile(DB_DIR)
+      const { baby, errors } = normalizeBaby({ ...current.baby, ...patch })
+      if (errors.length) return json(res, 400, { ok: false, reason: errors[0], errors })
+      const doc = await writeProfile(DB_DIR, baby, String(payload.by || 'page').slice(0, 20))
+      return json(res, 200, { ok: true, ...summarize(doc) })
+    }
+    return json(res, 405, { ok: false, reason: '档案只支持 GET / PUT' })
+  }
+
   if (url.pathname === '/api/health') {
     const asr = localAsr.availability()
     const stream = streamingAsr.availability()

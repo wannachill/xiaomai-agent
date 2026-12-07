@@ -69,10 +69,10 @@ node app/server.mjs --host 0.0.0.0  # 手机同局域网可访问
 
 语音是**本机离线**的：流式 zipformer 边说边出字、SenseVoice 松手后精修，两遍都在 CPU 上跑，不花钱不联网。clone 后先 `node tools/setup-asr.mjs` 抽出运行时，模型与协议见[流式识别](docs/streaming-asr.md)。
 
-**它不是第二个 agent**：人设、8 个工具、知识库、`mock/db` 全部与桌面版同一套，页面说的每句话都真实写库。测试完要还原就 `git checkout -- mock/db`。
+**它不是第二个 agent**：人设、9 个工具、知识库、`mock/db` 全部与桌面版同一套，页面说的每句话都真实写库。测试完要还原就 `git checkout -- mock/db`。
 
 ## 联网兜底
-能力分为 **8 个本地工具 + dsh 提供的 web_search / web_fetch**，网络后端由已安装的 provider 提供，不在小迈插件重复注册。知识库优先，命中就不联网；仅未收录、会变的信息、明确最新或明显过期时兜底，医疗禁区仍优先，网络来源单独标注。完整纪律见 AGENTS.md。
+能力分为 **9 个本地工具 + dsh 提供的 web_search / web_fetch**，网络后端由已安装的 provider 提供，不在小迈插件重复注册。知识库优先，命中就不联网；仅未收录、会变的信息、明确最新或明显过期时兜底，医疗禁区仍优先，网络来源单独标注。完整纪律见 AGENTS.md。
 
 **工具可见性是两层，缺一层就「装而不见」**：profile 的 `dsh.profile.bundles` 装的是后端（provider），`preset-source/xiaomai/cordis.patch.yml` 的 `plugins:` 才是模型最终看到的工具集合，而且是**全集而非增量**——不列 `tool-web` 就永远没有 `web_search`，哪怕市场里显示已安装、Key 也测通了。详见[踩坑录 P36](docs/pitfalls.md#p36-preset-的-plugins-是全量白名单不列就没有)。
 
