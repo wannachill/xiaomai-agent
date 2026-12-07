@@ -25,6 +25,8 @@ import { fileURLToPath } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
 import { mergeSources, parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
 import * as localAsr from '../lib/local-asr.mjs'
+import * as streamingAsr from '../lib/streaming-asr.mjs'
+import { handleUpgrade } from '../lib/ws.mjs'
 import * as history from '../lib/history.mjs'
 
 const APP = dirname(fileURLToPath(import.meta.url))
@@ -414,6 +416,156 @@ async function handleAsr (req, res) {
   }
 }
 
+/** 32 位 float 采样（-1..1）→ 16k 单声道 16 位 WAV。第二遍精修要能落成文件给 ffmpeg/sherpa 吃。 */
+function pcmToWav (samples, sampleRate = 16000) {
+  const dataBytes = samples.length * 2
+  const buf = Buffer.alloc(44 + dataBytes)
+  buf.write('RIFF', 0)
+  buf.writeUInt32LE(36 + dataBytes, 4)
+  buf.write('WAVE', 8)
+  buf.write('fmt ', 12)
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)              // PCM
+  buf.writeUInt16LE(1, 22)              // 单声道
+  buf.writeUInt32LE(sampleRate, 24)
+  buf.writeUInt32LE(sampleRate * 2, 28)
+  buf.writeUInt16LE(2, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write('data', 36)
+  buf.writeUInt32LE(dataBytes, 40)
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.max(-1, Math.min(1, samples[i]))
+    buf.writeInt16LE(Math.round(v * 32767), 44 + i * 2)
+  }
+  return buf
+}
+
+/** 只有标点的"文本"不算听到人说话。
+ *  实测：静音时 zipformer 会稳定吐出「.」「。」这类伪结果，直接写进输入框很难看。 */
+const hasSpeech = text => /[^\s\p{P}\p{S}]/u.test(text || '')
+
+/** 整段 RMS 低于这个值就当作"没有语音"。16k 单声道归一化到 [-1,1]：
+ *  正常说话约 0.02–0.1，安静房间约 0.001–0.004。阈值放在中间偏保守，
+ *  宁可漏掉很轻的耳语，也不要让幻觉文字进输入框。 */
+const SILENCE_RMS = 0.003
+
+/**
+ * 边说边出字：WebSocket 上的流式识别。
+ *
+ * 协议（越少越好，小程序端才好照抄）：
+ *   客户端 → 二进制帧：Int16LE、16kHz、单声道 PCM（任意长度，服务端按偶数对齐）
+ *   客户端 → 文本帧：{"type":"stop"} 收尾、{"type":"reset"} 丢句重来
+ *   服务端 → {"type":"ready"} / {"type":"partial","text"} / {"type":"final","text"}
+ *            / {"type":"refined","text"} / {"type":"error","reason"}
+ *
+ * 两遍：流式给即时文本，松手先用它定稿（用户不用等），再用 SenseVoice 整段重解一遍，
+ * 结果不同就补一条 refined 静默替换。精修失败不影响已定稿的内容，只少一次纠正。
+ */
+async function handleAsrStream (ws) {
+  const state = streamingAsr.availability()
+  if (!state.ok) {
+    ws.send(JSON.stringify({ type: 'error', reason: '流式识别不可用：' + state.detail }))
+    ws.close()
+    return
+  }
+  let session
+  const t0 = Date.now()
+  try {
+    session = await streamingAsr.createSession()
+  } catch (error) {
+    ws.send(JSON.stringify({ type: 'error', reason: '流式模型加载失败：' + error.message }))
+    ws.close()
+    return
+  }
+  ws.send(JSON.stringify({ type: 'ready', loadMs: Date.now() - t0 }))
+
+  let tail = Buffer.alloc(0)     // 奇数字节先存着，等下一帧凑成 16 位
+  let keep = []                  // 整段 PCM，留给第二遍精修；超 60s 就不再攒
+  let keepSamples = 0
+  let sumSq = 0                  // 能量累计：判断"到底有没有人说话"
+  const MAX_KEEP = 16000 * 60
+  let speaking = false
+  let busy = false               // stop 处理期间再来帧就丢掉，别让两遍抢同一个会话
+
+  const send = obj => ws.send(JSON.stringify(obj))
+
+  ws.on('message', async msg => {
+    if (!msg.binary) {
+      let cmd
+      try { cmd = JSON.parse(msg.text) } catch { return }
+      if (cmd.type === 'reset') {
+        session.reset()
+        keep = []; keepSamples = 0; speaking = false
+        send({ type: 'reset' })
+        return
+      }
+      if (cmd.type === 'stop') {
+        if (busy) return
+        busy = true
+        try {
+          const raw = session.finish()
+          // 全程几乎没声音（rms 低于门限）= 用户点了麦克风但没说话。
+          // 这种输入模型会幻觉：实测静音下 SenseVoice 吐过韩文「그.」、流式模型吐过「。」。
+          // 宁可说"没听清"，也不要把幻觉写进输入框。
+          const rms = keepSamples ? Math.sqrt(sumSq / keepSamples) : 0
+          const loud = rms >= SILENCE_RMS
+          const streamed = loud && hasSpeech(raw) ? raw : ''
+          const ms = Date.now() - t0
+          send({ type: 'final', text: streamed, ms, refine: keepSamples > 0, rms: +rms.toFixed(4) })
+          // 第二遍：整段重解，静默纠正错字（"放时间"→"开饭时间"这种）
+          if (streamed && keepSamples > 800) {
+            const dir = await mkdtemp(join(tmpdir(), 'xiaomai-stream-'))
+            const file = join(dir, 'keep.wav')
+            try {
+              const all = new Float32Array(keepSamples)
+              let offset = 0
+              for (const chunk of keep) { all.set(chunk, offset); offset += chunk.length }
+              await writeFile(file, pcmToWav(all))
+              const out = await localAsr.transcribe(file)
+              if (hasSpeech(out.text) && out.text !== streamed) send({ type: 'refined', text: out.text, ms: out.ms })
+            } catch (error) {
+              console.warn('[asr-stream] 精修失败：' + error.message)
+            } finally {
+              await rm(dir, { recursive: true, force: true })
+            }
+          }
+          session.reset()
+          keep = []; keepSamples = 0; speaking = false
+          send({ type: 'done' })
+        } catch (error) {
+          send({ type: 'error', reason: '收尾失败：' + error.message })
+        } finally {
+          busy = false
+        }
+      }
+      return
+    }
+
+    if (busy || !msg.data?.length) return
+    const buf = tail.length ? Buffer.concat([tail, msg.data]) : msg.data
+    const usable = buf.length - (buf.length % 2)
+    tail = usable === buf.length ? Buffer.alloc(0) : buf.subarray(usable)
+    if (!usable) return
+    const samples = new Float32Array(usable / 2)
+    for (let i = 0; i < samples.length; i++) samples[i] = buf.readInt16LE(i * 2) / 32768
+
+    if (keepSamples < MAX_KEEP) {
+      keep.push(samples); keepSamples += samples.length
+      for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i]
+    }
+    speaking = true
+
+    const out = session.push(samples)
+    if (out.changed && hasSpeech(out.text)) send({ type: 'partial', text: out.text })
+    if (out.final && hasSpeech(out.text)) {
+      // 端点检测认为这句说完了：自动收尾，用户不用抬手
+      send({ type: 'endpoint', text: out.text })
+    }
+  })
+
+  ws.on('close', () => { try { session.free() } catch {} })
+}
+
 async function serveStatic (req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '')
   const target = normalize(join(WEB, rel))
@@ -456,6 +608,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === '/api/health') {
     const asr = localAsr.availability()
+    const stream = streamingAsr.availability()
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify({
       ok: existsSync(DSH_EXE) && existsSync(join(ROOT, 'mock/db')),
@@ -464,11 +617,23 @@ const server = createServer(async (req, res) => {
       cwd: ROOT,
       asr: ASR_URL ? 'remote' : asr.ok ? 'local' : 'missing',
       asrLocal: asr.ok ? { model: asr.model, threads: asr.threads, sizeMB: asr.sizeMB } : asr.reason,
+      asrStream: stream.ok ? { ready: true, threads: stream.threads } : { ready: false, reason: stream.reason },
       asrRemote: ASR_URL ? ASR_URL.replace(/\/[^/]*$/, '/…') : null,
     }))
     return
   }
   return serveStatic(req, res, url.pathname)
+})
+
+// 语音流式识别走 WebSocket：小程序端只能 connectSocket，没有别的选择。
+server.on('upgrade', (req, socket) => {
+  const path = (req.url || '').split('?')[0]
+  if (path !== '/api/asr-stream') { socket.destroy(); return }
+  handleUpgrade(req, socket, '/api/asr-stream', ws => {
+    handleAsrStream(ws).catch(error => {
+      try { ws.send(JSON.stringify({ type: 'error', reason: error.message })); ws.close() } catch {}
+    })
+  })
 })
 
 server.listen(PORT, HOST, () => {
@@ -487,5 +652,16 @@ server.listen(PORT, HOST, () => {
       .catch(error => console.log('语音：预热失败 ' + error.message))
   } else {
     console.log('语音：' + localAsr.availability().detail)
+  }
+
+  // 流式模型还要单独预热：用户按下麦克风的瞬间不该在等 2.4s 加载
+  const streamState = streamingAsr.availability()
+  if (streamState.ok) {
+    const t1 = Date.now()
+    streamingAsr.warmup()
+      .then(() => console.log('语音流式：已预热 ' + (Date.now() - t1) + 'ms，ws://…/api/asr-stream'))
+      .catch(error => console.log('语音流式：预热失败 ' + error.message))
+  } else {
+    console.log('语音流式：未启用（' + streamState.detail + '）')
   }
 })

@@ -502,18 +502,55 @@ sheetMask.addEventListener('click', event => { if (event.target === sheetMask) c
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !sheetMask.hidden) closeSheet() })
 
 /* ---------------- 语音输入 ----------------
-   录音 → 传给 BFF 的 /api/asr → 转写结果直接发出去。
+   流式优先：PCM 16k 逐 100ms 一帧 → WebSocket → 服务端两遍（流式抢延迟、SenseVoice 纠错）
+   → partial 实时写进输入框，松手定稿，refined 静默替换错字。
+   流式模型没就绪时退回整段上传 /api/asr（旧路径保留：宁可慢，也别让麦克风点了没反应）。
+
    不在页面里做识别：Chrome 自带的 webkitSpeechRecognition 走 Google 语音服务，
-   本机直连和代理都超时。识别放在服务端，默认用本机 SenseVoice（离线、免费），
-   也可以用 ASR_URL 指向云端，前端一行不用动。 */
+   本机直连和代理都超时。识别放在服务端，离线、免费、录音不出本机。
+   小程序阶段照这个协议抄即可：onFrameRecorded 的 frameBuffer 就是同一条二进制帧。 */
 
 const PLACEHOLDER = inputEl.placeholder
+const AUTO_SEND_AFTER_VOICE = false   // 实时上屏是为了让人看得见、改得动，不替他按下发送
 let recorder = null
 let recChunks = []
 let recStream = null
 let recMime = ''
 let recTimer = null
 const MAX_RECORD_MS = 30000
+
+/* 流式相关 */
+let streamReady = false        // 服务端流式模型是否就绪（来自 /api/health）
+let streamChecked = false
+let asrWs = null
+let audioCtx = null
+let tapNode = null
+let srcNode = null
+let micStream = null
+let voiceBase = ''             // 开口前输入框里已有的文字，转写结果接在它后面
+let voiceText = ''             // 最新一次转写结果
+let voiceRendered = ''         // 上次真正写进输入框的文本，用来判断"框里的字还是不是我们的"
+let streamFailed = false
+
+const TAP_SRC = `
+class PcmTap extends AudioWorkletProcessor {
+  constructor () {
+    super()
+    this.buf = new Float32Array(Math.round(sampleRate / 10))   // 100ms 一帧
+    this.n = 0
+  }
+  process (inputs) {
+    const ch = inputs[0] && inputs[0][0]
+    if (!ch) return true
+    for (let i = 0; i < ch.length; i++) {
+      this.buf[this.n++] = ch[i]
+      if (this.n === this.buf.length) { this.port.postMessage(this.buf.slice(0)); this.n = 0 }
+    }
+    return true
+  }
+}
+registerProcessor('pcm-tap', PcmTap)
+`
 
 function toast (message, ms = 3600) {
   let node = document.querySelector('.toast')
@@ -530,19 +567,54 @@ function toast (message, ms = 3600) {
 function setRecording (on) {
   micEl.classList.toggle('rec', on)
   micEl.setAttribute('aria-pressed', on ? 'true' : 'false')
-  inputEl.placeholder = on ? '正在听…说完再点一下麦克风' : PLACEHOLDER
+  inputEl.placeholder = on ? '正在听…边说边出字' : PLACEHOLDER
+}
+
+/** 服务端是流式还是只有整段识别，决定点麦克风走哪条路。只查一次。 */
+async function checkStream () {
+  if (streamChecked) return streamReady
+  streamChecked = true
+  try {
+    const payload = await fetch('./api/health').then(r => r.json())
+    streamReady = !!(payload && payload.asrStream && payload.asrStream.ready)
+  } catch { streamReady = false }
+  return streamReady
 }
 
 async function toggleMic () {
-  if (recorder && recorder.state === 'recording') { stopRecording(); return }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+  if (recording()) {
+    if (audioCtx) stopStreaming()
+    else stopRecording()
+    return
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     toast('这个浏览器打不开麦克风，换 Chrome / Edge 或直接用键盘输入')
     return
   }
+  if (!window.isSecureContext) {
+    toast('手机上用语音需要 https：局域网 http 地址浏览器不给麦克风权限')
+    return
+  }
+  const useStream = !streamFailed && await checkStream()
+  if (useStream) await startStreaming()
+  else await startBlocking()
+}
+
+function recording () {
+  return (audioCtx && audioCtx.state === 'running') || (recorder && recorder.state === 'recording')
+}
+
+/* ---------- 流式（默认路径） ---------- */
+
+async function startStreaming () {
   micEl.classList.add('busy')
+  voiceBase = inputEl.value
+  voiceText = ''
+  voiceRendered = ''
+  inputEl.dataset.voiceOwned = ''
   try {
-    recStream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     })
   } catch (error) {
     micEl.classList.remove('busy')
@@ -551,13 +623,138 @@ async function toggleMic () {
       : '打不开麦克风：' + (error && error.message ? error.message : '未知原因'))
     return
   }
-  if (!window.isSecureContext) {
+
+  asrWs = new WebSocket(wsUrl('/api/asr-stream'))
+  asrWs.binaryType = 'arraybuffer'
+  const opened = await new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), 4000)
+    asrWs.onopen = () => { clearTimeout(timer); resolve(true) }
+    asrWs.onerror = () => { clearTimeout(timer); resolve(false) }
+  })
+  if (!opened) {
+    streamFailed = true
+    cleanupMic()
     micEl.classList.remove('busy')
-    recStream.getTracks().forEach(track => track.stop())
-    toast('手机上用语音需要 https：局域网 http 地址浏览器不给麦克风权限')
-    return
+    toast('流式通道连不上，改用整段识别')
+    return startBlocking()
   }
 
+  asrWs.onmessage = event => {
+    let msg
+    try { msg = JSON.parse(event.data) } catch { return }
+    // 静音时模型会吐「。」这类伪结果，别让它进输入框
+    const meaningful = text => /[^\s\p{P}\p{S}]/u.test(text || '')
+    if (msg.type === 'ready') { micEl.classList.remove('busy'); return }
+    if (msg.type === 'partial' && meaningful(msg.text)) { voiceText = msg.text; renderVoice(msg.text); return }
+    if (msg.type === 'final') { voiceText = meaningful(msg.text) ? msg.text : ''; renderVoice(voiceText); return }
+    if (msg.type === 'refined') {
+      // 精修只在明显不同时替换，避免把用户正在改的字又抹掉
+      if (meaningful(msg.text) && msg.text !== voiceText) { voiceText = msg.text; renderVoice(msg.text) }
+      return
+    }
+    if (msg.type === 'endpoint') {
+      // 模型判定说完了：替用户抬手，不要让人多点一下
+      if (recording()) stopStreaming()
+      return
+    }
+    if (msg.type === 'error') { toast(msg.reason || '流式识别出错', 6000); return }
+    if (msg.type === 'done') { finishVoice(); return }
+  }
+  asrWs.onclose = () => {
+    if (recording()) { stopStreaming() }
+  }
+
+  audioCtx = new AudioContext({ sampleRate: 16000 })
+  await audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP_SRC], { type: 'application/javascript' })))
+  srcNode = audioCtx.createMediaStreamSource(micStream)
+  tapNode = new AudioWorkletNode(audioCtx, 'pcm-tap')
+  tapNode.port.onmessage = event => sendPcm(event.data, audioCtx.sampleRate)
+  srcNode.connect(tapNode)
+
+  micEl.classList.remove('busy')
+  setRecording(true)
+  recTimer = setTimeout(() => { if (recording()) stopStreaming() }, MAX_RECORD_MS)
+}
+
+/** 采集端采样率可能不是 16k（浏览器会忽略我们的请求），线性插值降到 16k 再发。
+ *  48k→16k 抽 1/3，质量够用；不重采样会让模型听到 3 倍速的怪声。 */
+function sendPcm (frame, fromRate) {
+  if (!asrWs || asrWs.readyState !== 1) return
+  let mono = frame
+  if (fromRate !== 16000) {
+    const ratio = fromRate / 16000
+    const out = new Float32Array(Math.floor(frame.length / ratio))
+    for (let i = 0; i < out.length; i++) {
+      const pos = i * ratio
+      const lo = Math.floor(pos)
+      const hi = Math.min(lo + 1, frame.length - 1)
+      out[i] = frame[lo] + (frame[hi] - frame[lo]) * (pos - lo)
+    }
+    mono = out
+  }
+  const pcm = new Int16Array(mono.length)
+  for (let i = 0; i < mono.length; i++) {
+    const v = mono[i] < -1 ? -1 : mono[i] > 1 ? 1 : mono[i]
+    pcm[i] = Math.round(v * 32767)
+  }
+  asrWs.send(pcm.buffer)
+}
+
+/** 只有「框里的字还是我们上次写进去的那份」时才替换。
+ *  用户中途自己敲了字或删了字，就把控制权交回去——语音不再抢光标。
+ *  流式结果会回头改前面几个字，所以每次都是整段替换，不是追加。 */
+function renderVoice (text) {
+  const owned = inputEl.dataset.voiceOwned === '1'
+  const expected = owned ? voiceBase + voiceRendered : voiceBase
+  if (inputEl.value !== expected) return
+  inputEl.dataset.voiceOwned = '1'
+  inputEl.value = voiceBase + text
+  voiceRendered = text
+  inputEl.style.height = 'auto'
+  inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + 'px'
+  inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length)
+}
+
+function stopStreaming () {
+  clearTimeout(recTimer)
+  setRecording(false)
+  cleanupMic()
+  if (asrWs && asrWs.readyState === 1) asrWs.send(JSON.stringify({ type: 'stop' }))
+}
+
+function cleanupMic () {
+  if (tapNode) { try { tapNode.port.onmessage = null; tapNode.disconnect() } catch {} tapNode = null }
+  if (srcNode) { try { srcNode.disconnect() } catch {} srcNode = null }
+  if (audioCtx) { try { audioCtx.close() } catch {} audioCtx = null }
+  if (micStream) { micStream.getTracks().forEach(track => track.stop()); micStream = null }
+}
+
+function finishVoice () {
+  if (asrWs) { try { asrWs.close() } catch {} asrWs = null }
+  inputEl.dataset.voiceOwned = ''
+  if (AUTO_SEND_AFTER_VOICE) { if (inputEl.value.trim()) send(); return }
+  inputEl.focus()
+  if (!inputEl.value.trim()) toast('没听清，再说一次')
+}
+
+function wsUrl (path) {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  return scheme + '://' + location.host + path
+}
+
+/* ---------- 整段上传（流式不可用时的退路） ---------- */
+
+async function startBlocking () {
+  micEl.classList.add('busy')
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    })
+  } catch (error) {
+    micEl.classList.remove('busy')
+    toast('打不开麦克风：' + (error && error.message ? error.message : '未知原因'))
+    return
+  }
   recMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', ''].find(type => !type || (window.MediaRecorder && MediaRecorder.isTypeSupported(type))) || ''
   recChunks = []
   recorder = new MediaRecorder(recStream, recMime ? { mimeType: recMime } : undefined)
@@ -594,7 +791,8 @@ async function finishRecording () {
     const text = String(payload.text || '').trim()
     if (!text) { toast('没听清，再说一次'); return }
     inputEl.value = text
-    send()
+    inputEl.focus()
+    if (AUTO_SEND_AFTER_VOICE) send()
   } finally {
     micEl.classList.remove('busy')
   }
