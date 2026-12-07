@@ -463,7 +463,7 @@ const server = createServer(async (req, res) => {
       engineExists: existsSync(DSH_EXE),
       cwd: ROOT,
       asr: ASR_URL ? 'remote' : asr.ok ? 'local' : 'missing',
-      asrLocal: asr.ok ? { model: asr.model, threads: asr.threads } : asr.reason,
+      asrLocal: asr.ok ? { model: asr.model, threads: asr.threads, sizeMB: asr.sizeMB } : asr.reason,
       asrRemote: ASR_URL ? ASR_URL.replace(/\/[^/]*$/, '/…') : null,
     }))
     return
@@ -476,4 +476,16 @@ server.listen(PORT, HOST, () => {
   console.log('小迈手机页：http://' + shown + ':' + PORT)
   if (HOST === '0.0.0.0') console.log('局域网内手机可直接访问同一端口；Windows 防火墙需放行。')
   console.log('引擎：' + (existsSync(DSH_EXE) ? 'OK' : '找不到 DeepSeek Harness（用 DSH_EXE 指定）'))
+
+  // 首次识别要读 239MB 权重（约 2.6s）。放在启动时预热，用户第一句话就不用等这一下。
+  if (ASR_URL) {
+    console.log('语音：走云端 ' + ASR_URL.replace(/\/[^/]*$/, '/…'))
+  } else if (localAsr.availability().ok) {
+    const t0 = Date.now()
+    localAsr.warmup()
+      .then(() => console.log('语音：本机 SenseVoice 已预热 ' + (Date.now() - t0) + 'ms'))
+      .catch(error => console.log('语音：预热失败 ' + error.message))
+  } else {
+    console.log('语音：' + localAsr.availability().detail)
+  }
 })
