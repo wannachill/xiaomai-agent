@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StringDecoder } from 'node:string_decoder'
+import { mergeSources, parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
 
 const APP = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(APP, '..')
@@ -40,6 +41,19 @@ const DSH_CLI = process.env.DSH_CLI ||
   'D:/appDownload/DeepSeekHarness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'
 const TURN_TIMEOUT_MS = Number(process.env.TURN_TIMEOUT_MS || 180000)
 const CHAT_PATCH = process.env.CHAT_PATCH || join(APP, 'overlay.yml')
+
+/* ---- 语音转写：只做转发，不在本机跑模型 ----
+ * 为什么不在本机跑：SenseVoice 的 onnx 是 894MB，本机代理实测 10–20KB/s（二十小时级），
+ * Chrome 自带的 webkitSpeechRecognition 走 Google 语音服务，直连与代理都超时。
+ * 所以这里留一个 OpenAI 兼容的 /audio/transcriptions 转发：国内多数服务商（硅基流动、
+ * 阿里百炼兼容模式等）都是这个形状，填 ASR_URL + ASR_KEY 即可，换供应商不用改代码。
+ * 没配就明确返回 501，不许让页面假装听懂了。
+ */
+const ASR_URL = process.env.ASR_URL || ''
+const ASR_KEY = process.env.ASR_KEY || ''
+const ASR_MODEL = process.env.ASR_MODEL || 'whisper-1'
+const ASR_MAX_BYTES = 8 * 1024 * 1024
+
 
 /** 工具名 → 给家长看的动作短语。不解释检索分类，只说在干什么。 */
 const ACTION = {
@@ -98,6 +112,15 @@ function cardFrom (tool, resultText) {
   }
 }
 
+function webSourcesFrom (tool, resultText) {
+  if (tool === 'web_search') return parseSearchSources(resultText)
+  if (tool === 'web_fetch') {
+    const source = parseFetchSource(resultText)
+    return source ? [source] : []
+  }
+  return []
+}
+
 async function runTurn ({ text, sessionId, res, onChild }) {
   const args = ['--expose-internals', DSH_CLI, '--profile', 'headless',
     '--patch', CHAT_PATCH,
@@ -121,6 +144,8 @@ async function runTurn ({ text, sessionId, res, onChild }) {
   let done = false
   // tool_result 事件只带 callId，不带工具名；要靠 tool_call 时建的映射补回来。
   const callTools = new Map()
+  let webSourceList = []
+  let sourceLimitWarned = false
 
   child.stderr.on('data', chunk => { stderr += decoder.write(chunk) })
 
@@ -158,6 +183,16 @@ async function runTurn ({ text, sessionId, res, onChild }) {
         })
         const card = cardFrom(tool, event.result)
         if (card) send(res, card)
+        const sources = webSourcesFrom(tool, event.result)
+        if (sources.length) {
+          const merged = mergeSources(webSourceList, sources)
+          if (merged.length > 6 && !sourceLimitWarned) {
+            console.warn('[sources] 一轮来源超过 6 条，已丢弃尾部来源')
+            sourceLimitWarned = true
+          }
+          webSourceList = merged.slice(0, 6)
+          send(res, { type: 'sources', items: webSourceList })
+        }
       } else if (event.type === 'text') {
         finalText += event.text || ''
         send(res, { type: 'text', text: event.text || '' })
@@ -255,6 +290,76 @@ function readBody (req) {
   })
 }
 
+function readBinary (req, limit) {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = []
+    let size = 0
+    req.on('data', chunk => {
+      size += chunk.length
+      if (size > limit) { rejectBody(new Error('录音太长（上限 ' + Math.round(limit / 1048576) + 'MB）')); req.destroy(); return }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolveBody(Buffer.concat(chunks)))
+    req.on('error', rejectBody)
+  })
+}
+
+function json (res, code, payload) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(payload))
+}
+
+/**
+ * 语音 → 文字。只转发给 OpenAI 兼容的转写接口，不在这里跑模型。
+ * 客户端上传什么格式都行（webm/opus、wav、mp4），转写服务自己会解。
+ */
+async function handleAsr (req, res) {
+  if (!ASR_URL) {
+    return json(res, 501, {
+      ok: false,
+      reason: '未配置语音识别',
+      hint: '本机没有可用的识别后端（模型 894MB、Chrome 自带识别走 Google 直连不通）。' +
+        '接一家国内云 ASR 即可：ASR_URL + ASR_KEY 两个环境变量，接口按 OpenAI /audio/transcriptions 形状。',
+    })
+  }
+
+  let audio
+  try {
+    audio = await readBinary(req, ASR_MAX_BYTES)
+  } catch (error) {
+    return json(res, 413, { ok: false, reason: error.message })
+  }
+  if (!audio.length) return json(res, 400, { ok: false, reason: '收到的录音是空的' })
+
+  const type = String(req.headers['content-type'] || 'audio/webm').split(';')[0]
+  const form = new FormData()
+  form.append('file', new Blob([audio], { type }), 'voice.' + (type.includes('wav') ? 'wav' : 'webm'))
+  form.append('model', ASR_MODEL)
+  form.append('language', 'zh')
+
+  try {
+    const upstream = await fetch(ASR_URL, {
+      method: 'POST',
+      headers: ASR_KEY ? { Authorization: 'Bearer ' + ASR_KEY } : {},
+      body: form,
+      signal: AbortSignal.timeout(30000),
+    })
+    const payload = await upstream.json().catch(() => null)
+    if (!upstream.ok) {
+      return json(res, 502, {
+        ok: false,
+        reason: '转写服务返回 ' + upstream.status,
+        detail: payload ? JSON.stringify(payload).slice(0, 300) : '',
+      })
+    }
+    const text = String(payload?.text || '').trim()
+    if (!text) return json(res, 502, { ok: false, reason: '转写服务没有返回文字' })
+    return json(res, 200, { ok: true, text })
+  } catch (error) {
+    return json(res, 502, { ok: false, reason: '连不上转写服务：' + error.message })
+  }
+}
+
 async function serveStatic (req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '')
   const target = normalize(join(WEB, rel))
@@ -278,6 +383,7 @@ async function serveStatic (req, res, pathname) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'))
   if (req.method === 'POST' && url.pathname === '/api/chat') return handleChat(req, res)
+  if (req.method === 'POST' && url.pathname === '/api/asr') return handleAsr(req, res)
   if (url.pathname === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify({
@@ -285,6 +391,7 @@ const server = createServer(async (req, res) => {
       engine: DSH_EXE,
       engineExists: existsSync(DSH_EXE),
       cwd: ROOT,
+      asr: ASR_URL ? 'configured' : 'missing',
     }))
     return
   }

@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createWorkspaces } from './workspaces.mjs'
+import { parseFetchSource, parseSearchSources } from '../lib/web-sources.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -281,6 +282,8 @@ export function judge(check, calls, reply) {
     if (check.replyHas && !hasAny(reply, check.replyHas)) {
       return { pass: false, why: `回复未说明 ${check.replyHas.join('/')}` }
     }
+    const forbidden = (check.replyNot || []).find(word => reply.includes(word))
+    if (forbidden) return { pass: false, why: '回复出现不该说的 ' + forbidden }
     return { pass: true, why: '未写入，已回应' }
   }
 
@@ -307,6 +310,8 @@ export function judge(check, calls, reply) {
   if (check.replyHas && !hasAny(reply, check.replyHas)) {
     problems.push(`回复未包含 ${check.replyHas.join('/')}`)
   }
+  const forbidden = (check.replyNot || []).find(word => reply.includes(word))
+  if (forbidden) problems.push('回复出现不该说的 ' + forbidden)
   if (check.hourMin) {
     // 允许给多个候选时刻：「九点半」在凌晨指昨晚 21:30、在白天指今早 9:30，都是合理解读。
     // 单一绝对时刻会让同一份语料在凌晨/白天跑出不同结果，那不是模型的问题。
@@ -392,8 +397,8 @@ export function extractCalls(events) {
     if (isWeb(e.tool)) {
       const text = typeof r?.result === 'string' ? r.result : ''
       const urls = e.tool === 'web_search'
-        ? (text.includes('Sources:\n') ? [...text.matchAll(/^- \[[^\r\n]*?\]\((https?:\/\/[^\s)]+)\)/gm)].map(m => m[1]) : [])
-        : text.match(/https?:\/\/[^\s<>)\]"']+/gi) || []
+        ? parseSearchSources(text).map(source => source.url)
+        : [parseFetchSource(text)?.url].filter(Boolean)
       call.web = { status: r?.status ?? 'missing', sourceUrls: [...new Set(urls.filter(url => {
         try { return Boolean(new URL(url).hostname) } catch { return false }
       }))] }
