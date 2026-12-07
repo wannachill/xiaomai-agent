@@ -17,8 +17,8 @@
 | `knowledge/` | 家长维护的 Markdown 正文；[规范](docs/knowledge-style-guide.md)、[维护](docs/knowledge-maintenance.md)、[模板](docs/knowledge-template.md)在 docs |
 | `corpus/cases.sample.jsonl` | 单轮回归语料与机器可读 check，当前 34 条（默认跑 33 条，c33 联网组单独验收） |
 | `eval/` | 每例独立会话/工作区的并发 live 驱动与证据；见[跑测说明](eval/README.md) |
-| `tools/` | 契约检查、生成同步、召回、知识 lint、卡片等价检查 |
-| `docs/` | 踩坑录、历史结果和本轮[优化报告](docs/optimization-20261205.md) |
+| `tools/` | 契约检查、生成同步、召回、知识 lint、卡片等价、语音验收 |
+| `docs/` | [踩坑录](docs/pitfalls.md)、历史结果、[优化报告](docs/optimization-20261205.md)、[流式识别](docs/streaming-asr.md) |
 
 ## 四步跑通
 
@@ -67,6 +67,8 @@ node app/server.mjs --host 0.0.0.0  # 手机同局域网可访问
 
 `app/web/` 是前端（视觉变量收在 `style.css` 的 `:root`），`app/server.mjs` 是 BFF（一句话 → 一次 headless 调用 → SSE），`app/overlay.yml` 负责把模型路由切到账号通道并关掉编码工具。细节、事件表与改动方式见[手机页说明](app/README.md)。
 
+语音是**本机离线**的：流式 zipformer 边说边出字、SenseVoice 松手后精修，两遍都在 CPU 上跑，不花钱不联网。clone 后先 `node tools/setup-asr.mjs` 抽出运行时，模型与协议见[流式识别](docs/streaming-asr.md)。
+
 **它不是第二个 agent**：人设、8 个工具、知识库、`mock/db` 全部与桌面版同一套，页面说的每句话都真实写库。测试完要还原就 `git checkout -- mock/db`。
 
 ## 联网兜底
@@ -90,6 +92,8 @@ node tools/lint-knowledge.mjs knowledge
 node tools/check-recall.mjs
 node eval/check-isolation.mjs
 node eval/run.mjs --jobs 4
+node tools/test-asr-stream.mjs /tmp/zh.wav   # 语音：真实音频应有 partial → final → refined
+node tools/test-asr-stream.mjs --silence     # 语音：静音不得产出任何文本
 ```
 
 | 检查 | 要求 |

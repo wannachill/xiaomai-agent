@@ -7,8 +7,11 @@ app/web/            小程序样式的 H5（index.html + app.js + style.css）
 app/server.mjs      BFF：一句话 → 一次 dsh headless 调用 → SSE 事件流
 app/overlay.yml     运行时 overlay：切账号模型路由、关编码工具、开联网兜底
 app/vendor/         从本机 dsh 抽出的 sherpa-onnx 运行时（gitignore，setup-asr.mjs 生成）
-lib/local-asr.mjs   本地语音识别：ffmpeg 解码 → SenseVoice → 文本
+lib/streaming-asr.mjs 流式识别：streaming zipformer，边说边出字（第一遍）
+lib/local-asr.mjs   整段识别：ffmpeg 解码 → SenseVoice → 文本（第二遍精修）
+lib/ws.mjs          零依赖 WebSocket 服务端（项目不带 package.json）
 tools/setup-asr.mjs 抽取 sherpa-onnx 运行时（一次性）
+tools/test-asr-stream.mjs 流式端到端验收（真实音频 / --silence 静音回归）
 ```
 
 ## 跑起来
@@ -90,24 +93,32 @@ BFF 只搬字段，枚举翻译在前端 `app/web/app.js` 的 `cardView()`：
 
 ## 语音输入
 
-页面右下角有麦克风：点一下开始录音，说完再点一下，转成文字后自动发送。最长 30 秒，超时自动停。
+页面右下角有麦克风：点一下开始说话，**字会边说边出现在输入框里**，说完再点一下（或静音够久自动收尾）。
+转写结果留在输入框里让你确认或修改，**不再自动发送**——实时上屏的意义就是让人看得见、改得动。
+需要"说完即问"就把 `app.js` 的 `AUTO_SEND_AFTER_VOICE` 改回 `true`。最长 30 秒，超时自动停。
 
-识别**默认在本机跑**（SenseVoice-Small，CPU 离线），不花钱、不联网、录音不出本机：
+默认走两条链路，**流式优先、整段兜底**：
+
+1. **流式（默认）**：PCM 16k 每 100ms 一帧 → WebSocket `/api/asr-stream` → 流式 zipformer 先出字 → 松手后 SenseVoice 整段重解、静默替换错字。
+   协议、两遍设计、实测延迟与小程序对接方式见 [`docs/streaming-asr.md`](../docs/streaming-asr.md)。
+2. **整段（兜底）**：流式模型没就绪时，退回 `MediaRecorder` 整段上传 `/api/asr`。前端查 `/api/health` 的 `asrStream.ready` 决定走哪条，不用手工切。
+
+两套模型都在本机跑（CPU 离线），不花钱、不联网、录音不出本机：
 
 ```bash
 node tools/setup-asr.mjs    # 从本机 dsh 抽出 sherpa-onnx 运行时到 app/vendor（22MB，一次性）
-node app/server.mjs         # /api/health 里 asr 应为 "local"
+node app/server.mjs         # 启动日志会分别报「语音」与「语音流式」的预热结果
 ```
 
 模型和 dsh 的语音输入插件**共用一份**，位置固定：
 
 ```
-~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx/model.int8.onnx   # 229MB
+~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx/model.int8.onnx   # 229MB，第二遍精修
 ~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx/tokens.txt        # 316KB
-~/.dsh/speech-to-text/sensevoice/models/silero/silero_vad.onnx            # 1.8MB
+~/.dsh/speech-to-text/zipformer-14m/*.int8.onnx + tokens.txt              # 25MB，第一遍流式
 ```
 
-用 `ASR_MODEL_DIR` 可以换目录；用 `ASR_THREADS` 调 CPU 线程（默认 2）。
+用 `ASR_MODEL_DIR` / `STREAM_MODEL_DIR` 可以换目录；`ASR_THREADS` / `STREAM_THREADS` 调 CPU 线程（默认各 2）。
 
 想换更强的云模型，就显式给 `ASR_URL`，此时**优先走云端**、本机模型不再参与：
 
@@ -118,18 +129,18 @@ ASR_URL=https://api.siliconflow.cn/v1/audio/transcriptions ASR_KEY=sk-xxx node a
 - 云端接口形状按 OpenAI 兼容的 `/audio/transcriptions`（表单 `file` + `model` + `language=zh`，返回 `{ "text": "…" }`）。`ASR_MODEL` 默认 `whisper-1`。
 - 两条都不可用时 `/api/asr` 返回 501 并在页面弹一条说明，不会假装听懂了。`/api/health` 的 `asr` 取值是 `local` / `remote` / `missing`。
 
-音频链路：浏览器 `MediaRecorder`（webm/opus 或 mp4/aac）→ BFF 落临时文件 → `ffmpeg` 解成 16kHz 单声道 float32 → sherpa-onnx → 文本 → 直接发出。所以**本机需要 ffmpeg 在 PATH 里**。
+音频链路（兜底路径）：浏览器 `MediaRecorder`（webm/opus 或 mp4/aac）→ BFF 落临时文件 → `ffmpeg` 解成 16kHz 单声道 float32 → sherpa-onnx → 文本。所以**本机需要 ffmpeg 在 PATH 里**（流式路径不需要 ffmpeg，PCM 直接喂）。
 
 为什么没走两条更省事的路（都实测过）：
 
 - **浏览器自带 `webkitSpeechRecognition`**：Chrome 138 里 API 存在、安全上下文也满足，但它走 Google 语音服务，本机直连与代理均超时（`curl https://www.google.com` → 000）。在国内等于不可用。
 - **`model.onnx`（fp32）**：937MB，本机代理实测十几 KB/s，二十小时级。插件默认的 `int8` 只有 239MB，实测 177–250KB/s，约 15–20 分钟——这才是可行路径。
 
-不花钱的自测（不需要麦克风，用 ffmpeg 合成一段英语语音）：
+不花钱、不需要麦克风的自测：
 
 ```bash
-ffmpeg -f lavfi -i "flite=text='hello baby today I fed ninety milliliters':voice=slt" -ar 16000 -ac 1 -y /tmp/t.wav
-curl -X POST http://127.0.0.1:8787/api/asr -H 'Content-Type: audio/wav' --data-binary @/tmp/t.wav
+node tools/test-asr-stream.mjs /tmp/zh.wav   # 真实音频，打印每个 partial 的时间点与两遍结果
+node tools/test-asr-stream.mjs --silence     # 静音回归：3 秒纯零，必须一条文本都不出
 ```
 
 **真机注意**：局域网 `http://192.168.x.x:8787` 不是安全上下文，浏览器不给麦克风权限，页面会直接提示要 https。要么用 `127.0.0.1` 在本机试，要么给 BFF 加证书。
@@ -138,6 +149,7 @@ curl -X POST http://127.0.0.1:8787/api/asr -H 'Content-Type: audio/wav' --data-b
 
 - **历史没有搜索和重命名**：抽屉只有列表 + 删除，标题固定取第一句，不能改。
 - **历史与引擎会分叉**：清掉 `app/data/sessions` 后，那个 `sessionId` 在 dsh 侧仍然存在，只是页面看不见了。
+- **流式首字约 1.4 秒**：比微信慢一档，原因是 14M zipformer 的 chunk 固定 320ms，要积 4 块才稳定出字，运行时改不了。要进 600ms 档只能换 CTC 流式模型（见 `docs/streaming-asr.md`）。
 - **真机访问要 https** 才能进微信小程序 webview；H5 阶段用局域网 IP 即可。
 - **数据层仍是 `mock/db`**：要接「一迈一记」真实后端，替换的是 `mock/tools.mjs` 的读写实现，工具契约不用动。
 

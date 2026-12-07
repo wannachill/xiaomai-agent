@@ -276,12 +276,3 @@ export async function readKnowledge(dir, target) {
     headings: doc.headings,
   }
 }
-
-/**
- * 清缓存（测试用）。
- * @returns {void}
- */
-export function resetKnowledgeCache() {
-  cache = null
-  building = null
-}

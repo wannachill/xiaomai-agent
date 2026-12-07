@@ -484,7 +484,6 @@ async function handleAsrStream (ws) {
   let keepSamples = 0
   let sumSq = 0                  // 能量累计：判断"到底有没有人说话"
   const MAX_KEEP = 16000 * 60
-  let speaking = false
   let busy = false               // stop 处理期间再来帧就丢掉，别让两遍抢同一个会话
 
   const send = obj => ws.send(JSON.stringify(obj))
@@ -495,7 +494,7 @@ async function handleAsrStream (ws) {
       try { cmd = JSON.parse(msg.text) } catch { return }
       if (cmd.type === 'reset') {
         session.reset()
-        keep = []; keepSamples = 0; speaking = false
+        keep = []; keepSamples = 0
         send({ type: 'reset' })
         return
       }
@@ -530,7 +529,7 @@ async function handleAsrStream (ws) {
             }
           }
           session.reset()
-          keep = []; keepSamples = 0; speaking = false
+          keep = []; keepSamples = 0
           send({ type: 'done' })
         } catch (error) {
           send({ type: 'error', reason: '收尾失败：' + error.message })
@@ -553,7 +552,6 @@ async function handleAsrStream (ws) {
       keep.push(samples); keepSamples += samples.length
       for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i]
     }
-    speaking = true
 
     const out = session.push(samples)
     if (out.changed && hasSpeech(out.text)) send({ type: 'partial', text: out.text })
