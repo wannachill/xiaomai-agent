@@ -90,6 +90,17 @@ mock/db/profile.json     # 单例文档，不是 records 数组
 
 同一份语义在 `spec/tools.json` 的 `profile` 节定义，页面表单、`read_profile`、`lint-db` 都从那里取，不各写一份。月龄不落库：档案只存 `birthDate`，`age` 由宿主按 +08:00 现算（`days / weeks / months / monthDays`），所以第二天不会过期。
 
+`read_profile` 另外返回一个派生字段 `focus`（**同样不落库**），这是「同一个助手适配不同月龄」的落点：
+
+| 字段 | 含义 |
+|---|---|
+| `monthBand` | 月龄段：`0-1` / `1-3` / `4` / `5-6` / `7-9` / `10-12` / `12+` |
+| `docs` | 本月龄段该读的知识库文档，人设要求优先 `read_knowledge` 读它 |
+| `keywords` | 给 `search_knowledge` 的起步关键词 |
+| `next` | 45 天内临近的里程碑（翻身期 / 准备辅食 / 周岁体检），否则为 `null` |
+
+映射表在 `profile.js` 的 `FOCUS_BANDS` / `FOCUS_NEXT`，是唯一真源；`tools/lint-focus.mjs` 会校验其中每个文档路径真实存在，改名会被 pre-commit 立刻拦住。生日没填时 `focus` 为 `null`，人设据此不谈月龄。
+
 接口：`GET /api/profile`、`PUT /api/profile`。PUT 是**合并语义**（只改传上来的字段，没传的保持原值，要清空必须显式给 `null`），校验失败返回 400 并带上 `errors` 数组。
 
 **为什么只让 BFF 写**：`storage.js` 的集合是整文件读改写，没有锁；档案若同时被插件进程和 BFF 写，会丢更新。落盘另外走 `tmp + rename`，避免半截 JSON。见 `docs/pitfalls.md` P46。
