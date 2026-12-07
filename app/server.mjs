@@ -66,6 +66,7 @@ const ASR_MAX_BYTES = 8 * 1024 * 1024
 
 /** 工具名 → 给家长看的动作短语。不解释检索分类，只说在干什么。 */
 const ACTION = {
+  read_profile: '翻档案',
   search_knowledge: '查知识库',
   read_knowledge: '翻知识库原文',
   query_history: '查记录',
@@ -87,6 +88,33 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+}
+
+/* ---- 引擎错误：先翻成人话，再把原文降为 detail ----
+ * 家长看到「Insufficient Balance (request_id: 3593f611-…)」既读不懂也做不了什么。
+ * 能自己解决的那几类（额度、登录、排队、网络、超时）说清楚怎么办；认不出来的保留原文——
+ * 猜错比直说更糟。原文一律留在 detail 里，客服排查还要靠它。
+ */
+const ENGINE_FAILURES = [
+  { kind: 'quota', test: /insufficient balance|account_quota|quota|余额|欠费|\b402\b/i,
+    message: '账号额度用完了，这一轮没跑成。充值后把刚才那句再发一次就好——档案和记录都还在。' },
+  { kind: 'auth', test: /invalid api key|unauthorized|\b401\b|\b403\b|未授权|登录失效/i,
+    message: '登录状态失效了：在桌面版重新登录一次，再回来发这句话。' },
+  { kind: 'busy', test: /rate.?limit|too many requests|overloaded|\b429\b|限流|繁忙/i,
+    message: '模型服务这会儿在排队，等十几秒再发一次通常就好。' },
+  { kind: 'network', test: /econn|enotfound|fetch failed|network|socket hang|连不上|代理/i,
+    message: '连不上模型服务，检查一下网络或代理再试。' },
+  { kind: 'timeout', test: /timed out|timeout|超时/i,
+    message: '这一轮超时了，可以再发一次；一直超时的话，把问题拆短一点问。' },
+]
+
+/** 把失败原文翻成 { kind, message, detail }：message 给人看，detail 给排查用。 */
+function engineErrorView (raw, stderr = '') {
+  const text = String(raw || '模型调用失败').trim()
+  const hit = ENGINE_FAILURES.find(item => item.test.test(text))
+  const noise = String(stderr).split('\n').filter(line => /error|Error|失败/.test(line)).slice(-2).join('\n')
+  const detail = [hit ? text : '', noise].filter(Boolean).join('\n').trim()
+  return { kind: hit?.kind || 'engine', message: hit ? hit.message : text, detail }
 }
 
 // ---- 串行队列：保证同一时刻只有一轮在写 mock/db ----
@@ -165,7 +193,6 @@ async function runTurn ({ text, sessionId, res, onChild }) {
   let webSourceList = []
   let sourceLimitWarned = false
   const cards = []       // 存进历史展柜用；只是渲染数据的副本，不影响 SSE
-  let errorText = ''
 
   child.stderr.on('data', chunk => { stderr += decoder.write(chunk) })
 
@@ -221,12 +248,7 @@ async function runTurn ({ text, sessionId, res, onChild }) {
         const failure = event.reason?.kind === 'error' ? event.reason.error : null
         if (failure) {
           // 引擎"正常退出"但模型那一侧报错，必须当错误展示，不能假装这轮说完了。
-          errorText = failure.message || '模型调用失败'
-          send(res, {
-            type: 'error',
-            message: errorText,
-            detail: stderr.split('\n').filter(line => /error|Error|失败/.test(line)).slice(-2).join('\n'),
-          })
+          send(res, { type: 'error', ...engineErrorView(failure.message, stderr) })
           return
         }
         send(res, {
@@ -252,11 +274,7 @@ async function runTurn ({ text, sessionId, res, onChild }) {
       clearTimeout(timeout)
       if (!done) {
         const reason = code === 0 ? '进程结束但没有 final 事件' : '引擎退出码 ' + code
-        send(res, {
-          type: 'error',
-          message: reason,
-          detail: stderr.split('\n').filter(line => /error|Error|失败/.test(line)).slice(-3).join('\n'),
-        })
+        send(res, { type: 'error', ...engineErrorView(reason, stderr) })
       }
       resolveDone()
     })

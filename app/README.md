@@ -50,13 +50,47 @@ node app/server.mjs --port 9000
 | 事件 | 前端动作 |
 |---|---|
 | `session` | 存 sessionId（localStorage），刷新后继续同一会话 |
-| `thinking` / `tool` | 状态行显示「在想…」「查知识库…」，避免 5 秒空白像卡死 |
+| `thinking` / `tool` | 状态行显示「在想…」「查知识库…」，避免 5 秒空白像卡死；`thinking` 阶段每 4 秒轮播一句使用提示（见下） |
 | `tool_result` | 成功则清掉状态行 |
 | `text` | 整段到达，前端做逐字效果（引擎不是逐字流的） |
 | `card` | `register_*` 成功时渲染记录卡片 |
 | `sources` | BFF 在 `web_search` / `web_fetch` 返回可解析来源时发送 `{ items: [{ title, url }] }`；每次发送整轮去重后的来源（最多 6 条），前端替换列表并渲染在回复与其他卡片之后 |
 | `done` | 收尾，展示来源标签 |
-| `error` | 红色气泡，带上引擎原因 |
+| `error` | `{ kind, message, detail }`：message 是给人看的一句中文（按额度/登录/排队/网络/超时分类），detail 是引擎原文，缩成小字留在卡片里，方便截图给客服 |
+
+## 等待话术与错误卡片
+
+等模型出字往往是 5–30 秒，只留一个「在想…」显得像卡住了。状态行是「一句话 + 秒表」：
+秒数每 400ms 更新（同一个 `setInterval` 里顺手改两个小 span 的 `textContent`，不开新定时器、
+不用 rAF、不做淡入淡出），每 10 拍（约 4 秒）换一句提示。
+
+话术只写这个产品**真能做**的事（记一笔怎么说、档案填了生日有什么用、语音怎么用、拿不准会反问），
+不写「正在翻资料」这类假动作——模型不一定在做那件事，一卡住就成了笑话。工具阶段不轮播：
+那时的 label 本身就在变（查记录、查知识库），再叠话术只是噪音。
+
+等待条是定宽（79%）的，正文或卡片到了才收回内容宽（`clearProgress` 摘掉 `.waiting`），
+否则长短不同的话术每 4 秒会让气泡抖一次宽度。系统开了「减少动效」时，进度点和打字光标都不闪。
+
+出错一律落在**这一轮已有的气泡里**（浅红小卡 + 一句中文 + 原文小字），不再另起一行——
+另起一行会在上面留一个空气泡。没额度、登录失效、排队、连不上、超时五类由 BFF 翻译成人话，
+认不出来的错误保留原文，不做猜测。
+
+## 不花额度也能看等待态和错误态
+
+`tools/fake-engine.mjs` 是个假引擎：按 dsh 的 `--json` 形状吐事件，不接模型。把 BFF 的引擎指向它即可：
+
+```bash
+# macOS / Linux
+DSH_EXE=$(command -v node) DSH_CLI=tools/fake-engine.mjs FAKE_MODE=quota node app/server.mjs
+
+# Windows PowerShell
+$env:DSH_EXE = (Get-Command node).Source
+$env:DSH_CLI = "$PWD/tools/fake-engine.mjs"
+$env:FAKE_MODE = 'slow'      # slow = 长等待（看轮播）；quota/auth/busy/net = 各类错误；ok = 正常一问一答
+node app/server.mjs
+```
+
+它不写 `mock/db`、不联网；`ok` 模式会写一条历史，测完 `git checkout -- app/data`。
 
 ## 历史对话
 

@@ -15,6 +15,27 @@ const sheetClose = document.getElementById('sheetClose')
 const SESSION_KEY = 'xiaomai.sessionId'
 const HINT_HTML = '记一笔就说「刚喂了 90 毫升奶粉」，<br>想问就问「现在该练趴还是翻身」。'
 
+/** 等待时轮播的话术。全部是这个产品真能做的事（怎么说才记得准、档案填了有什么用、
+ *  语音怎么用），不写「正在翻资料」这类假动作——模型不一定在做那件事，一卡住就成了笑话。 */
+const THINK_LINES = [
+  '记一笔一句话就够：刚喂了 90 毫升奶粉',
+  '档案填了生日，我才能按月份说话',
+  '点一下麦克风，边说边出字',
+  '奶粉、母乳、辅食、水，说一句就记下',
+  '记错了就说「刚才那次奶记错了」',
+  '问「现在该练什么」比问「该注意啥」好答',
+  '拉了什么颜色，直接说「偏绿」就行',
+  '没听懂我会反问，不会替你瞎猜',
+  '换新对话也不会忘：档案和记录都还在',
+  '发烧、血丝这类事，我只会建议看医生',
+  '知识库里没有的，我会说没有',
+  '不知道就说不确定，不编数字',
+]
+
+/** 轮播节奏：复用秒表那 400ms 心跳，每 10 拍（约 4 秒）换一句，不额外开定时器。 */
+const TICK_MS = 400
+const TICKS_PER_LINE = 10
+
 let sessionId = localStorage.getItem(SESSION_KEY) || null
 let busy = false
 
@@ -74,8 +95,9 @@ function addUser (text) {
 
 function newBotTurn () {
   const row = el('div', 'row bot')
-  const bubble = el('div', 'bubble')
+  const bubble = el('div', 'bubble waiting')
   const progress = el('div', 'progress')
+  progress.setAttribute('aria-hidden', 'true')  // 轮播话术是装饰，别让读屏每 4 秒念一遍
   const text = el('div', 'text')
   const extras = el('div', 'extras')
   bubble.append(progress, text, extras)
@@ -97,36 +119,62 @@ function staticBotTurn () {
   return { bubble, progress: null, text, extras, raw: '', typed: 0, timer: null, refs: [] }
 }
 
-function setProgress (turn, label) {
+/** 等待话术的出场顺序：第一句先说人话（在想…），之后从这个随机起点绕一圈，
+ *  免得每次都是同一句开场。数组本身不复制，轮播只换下标。 */
+function thinkingLines (first) {
+  const start = Math.floor(Math.random() * THINK_LINES.length)
+  return [first, ...THINK_LINES.slice(start), ...THINK_LINES.slice(0, start)]
+}
+
+/**
+ * 进度行：一句话 + 秒表。
+ * `rotate` 为真时（只在「启动中 / 在想」这两段长等待里）轮播提示话术；
+ * 工具阶段不轮播——那时候 label 本身就在变（查记录、查知识库），再叠话术只是噪音。
+ */
+function setProgress (turn, label, rotate = false) {
+  if (!turn.progress) return   // 回放的历史气泡没有进度行
   turn.progress.textContent = ''
   if (!label) { stopTick(turn); return }
-  const labelEl = el('span', '', label)
-  turn.progress.append(el('span', 'dot'), labelEl)
-  turn.labelEl = labelEl
-  turn.labelBase = label
+  turn.labelEl = el('span', 'progress-label', label)
+  turn.secondsEl = el('span', 'progress-secs', '')
+  turn.progress.append(el('span', 'dot'), turn.labelEl, turn.secondsEl)
+  turn.lines = rotate ? thinkingLines(label) : null
+  turn.lineIndex = 0
+  turn.ticks = 0
   if (!turn.turnStart) turn.turnStart = performance.now()
   startTick(turn)
   scrollToEnd()
 }
 
-/* 秒表：等 5 秒不自言自语，家长会以为卡死。有数字在走，等待就是可解释的。 */
+/* 秒表：等 5 秒不自言自语，家长会以为卡死。有数字在走，等待就是可解释的。
+   轮播也挂在这一个定时器上：每拍只写两个小 span 的 textContent，
+   不开新定时器、不碰 requestAnimationFrame；后台标签页由浏览器自己降频，这里不再加判断。 */
 function startTick (turn) {
   if (turn.tick) return
   turn.tick = setInterval(() => {
-    if (!turn.labelEl) return
-    const seconds = Math.round((performance.now() - turn.turnStart) / 1000)
-    turn.labelEl.textContent = turn.labelBase + ' · ' + seconds + 's'
-  }, 400)
+    if (!turn.secondsEl) return
+    turn.secondsEl.textContent = Math.round((performance.now() - turn.turnStart) / 1000) + 's'
+    if (!turn.lines) return
+    turn.ticks += 1
+    if (turn.ticks % TICKS_PER_LINE) return
+    turn.lineIndex = (turn.lineIndex + 1) % turn.lines.length
+    turn.labelEl.textContent = turn.lines[turn.lineIndex]
+  }, TICK_MS)
 }
 
 function stopTick (turn) {
   if (turn.tick) { clearInterval(turn.tick); turn.tick = null }
   turn.labelEl = null
+  turn.secondsEl = null
+  turn.lines = null
+  turn.ticks = 0
 }
 
 function clearProgress (turn) {
   turn.progress.textContent = ''
   stopTick(turn)
+  // 内容（文字/卡片）进来了就收回成内容宽：等待条是定宽条，有正文时不该还撑着 79%。
+  turn.bubble?.classList.remove('waiting')
 }
 
 /** 整段文字是一次性到达的，这里补一个逐字效果，读起来才不会"啪"地一下全出来。
@@ -253,10 +301,17 @@ function addCard (turn, card) {
   scrollToEnd()
 }
 
-function addError (text) {
-  const row = el('div', 'row bot')
-  row.appendChild(el('div', 'bubble err', text))
-  listEl.appendChild(row)
+/** 出错就把这一轮的气泡收尾，错误写进里面一张浅红小卡。
+ *  为什么不再另起一行：气泡已经建好了，另起一行会在上面留下一个空气泡（截图里那个小白块）。
+ *  有半截回复时也能用：原话留在上面，错误接在下面，不覆盖已说出口的话。 */
+function errorInto (turn, text, raw) {
+  setProgress(turn, '')
+  turn.bubble?.classList.remove('waiting')
+  const box = el('div', 'err-msg')
+  box.appendChild(el('div', '', text))
+  // 原文缩成小字保留：家长截图给客服时，request_id 比「额度不足」有用得多。
+  if (raw) box.appendChild(el('div', 'err-raw', raw))
+  turn.extras.appendChild(box)
   scrollToEnd()
 }
 
@@ -273,7 +328,7 @@ async function send () {
 
   addUser(text)
   const turn = newBotTurn()
-  setProgress(turn, '启动中…')
+  setProgress(turn, '启动中…', true)
 
   try {
     const response = await fetch('./api/chat', {
@@ -304,8 +359,7 @@ async function send () {
       }
     }
   } catch (error) {
-    setProgress(turn, '')
-    addError('连不上本地服务：' + error.message + '（确认 node app/server.mjs 还在跑）')
+    errorInto(turn, '连不上本地服务：' + error.message + '（确认 node app/server.mjs 还在跑）')
   } finally {
     clearProgress(turn)
     busy = false
@@ -319,10 +373,10 @@ function handleEvent (turn, event) {
     case 'session':
       sessionId = event.sessionId
       localStorage.setItem(SESSION_KEY, sessionId)
-      setProgress(turn, '在想…')
+      setProgress(turn, '在想…', true)
       break
     case 'thinking':
-      setProgress(turn, '在想…')
+      if (!turn.lines) setProgress(turn, '在想…', true)
       break
     case 'tool':
       setProgress(turn, (event.label || '处理中') + '…')
@@ -352,8 +406,7 @@ function handleEvent (turn, event) {
       }
       break
     case 'error':
-      setProgress(turn, '')
-      addError('引擎报错：' + event.message + (event.detail ? '\n' + event.detail : ''))
+      errorInto(turn, event.message, event.detail)
       break
     default:
       break
@@ -481,12 +534,8 @@ async function openSession (id) {
     ;(message.cards || []).forEach(card => addCard(turn, card))
     turn.raw = message.text || ''
     turn.refs = message.sources || []
-    if (message.error) {
-      turn.text.textContent = '引擎报错：' + message.error
-      turn.text.classList.add('err-text')
-    } else {
-      finishTurn(turn)
-    }
+    if (message.error) errorInto(turn, message.error)
+    else finishTurn(turn)
   }
 
   sessionId = payload.session.id

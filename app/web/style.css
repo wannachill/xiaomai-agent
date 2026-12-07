@@ -210,7 +210,6 @@ body { overflow: hidden; }
   cursor: pointer;
 }
 .hist-del.armed { color: #d93900; border-color: #ffd7c2; background: #fff1ea; }
-.err-text { color: #d93900; }
 
 /* ---- 消息区 ---- */
 .chat {
@@ -268,17 +267,23 @@ body { overflow: hidden; }
   border: 1px solid var(--line);
   border-radius: var(--radius) var(--radius) var(--radius) 4px;
 }
-.row.bot .bubble.err { border-color: #ffd6d3; background: #fff7f6; color: #b42318; }
 
 @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-/* 进度行：让"在查知识库"可见，避免 5 秒空白 */
+/* 等待态：气泡先撑成定宽条，话术长短不同也不会每 4 秒抖一下宽度；
+   正文或卡片到了就收回内容宽（app.js 的 clearProgress 去掉 .waiting）。 */
+.row.bot .bubble.waiting { width: 79%; }
+
+/* 进度行：让"在查知识库"可见，避免 5 秒空白。
+   等待话术每 4 秒换一句，只改 textContent，不做淡入淡出——
+   持续跑的 CSS 过渡会一直占着合成层，一句提示语不值这个代价。 */
 .progress {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   margin-top: 6px;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--text-2);
 }
 .progress:first-child { margin-top: 0; }
@@ -287,8 +292,40 @@ body { overflow: hidden; }
   border-radius: 50%;
   background: var(--brand);
   animation: blink 1s infinite ease-in-out;
+  align-self: center;
+  flex: none;
+}
+.progress-label { flex: 1 1 auto; }
+.progress-secs {
+  flex: none;
+  min-width: 24px;
+  text-align: right;
+  opacity: .7;
+  font-variant-numeric: tabular-nums;   /* 秒数每拍都在变，等宽数字才不会左右抖 */
 }
 @keyframes blink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+/* 出错：气泡里一张浅红小卡。主句说人话，原文缩成小字留档（截图给客服时 request_id 有用） */
+.err-msg {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #fff7f6;
+  border: 1px solid #ffd6d3;
+  color: #b42318;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.err-msg:first-child { margin-top: 0; }
+.err-msg .err-raw {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
 
 /* 光标：打字机效果用 */
 .caret::after {
@@ -299,6 +336,12 @@ body { overflow: hidden; }
   vertical-align: -2px;
   background: var(--brand);
   animation: blink .9s step-end infinite;
+}
+
+/* 关掉系统动效的用户，闪烁也一并停掉：进度点留静态橙色，光标留一根不闪的竖线 */
+@media (prefers-reduced-motion: reduce) {
+  .progress .dot { animation: none; opacity: 1; }
+  .caret::after { animation: none; }
 }
 
 /* ---- 记录卡片：小程序"记一笔"那种卡 ---- */
