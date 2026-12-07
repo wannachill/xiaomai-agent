@@ -159,7 +159,7 @@ function runSelfTest() {
     writeFileSync(join(dir, PROFILE_SPEC.file), JSON.stringify({
       schemaVersion: 1,
       doc: PROFILE_SPEC.doc,
-      baby: { name: '小麦', birthDate: '2026-10-07', sex: 'male', feedingMode: 'formula', allergies: null, nickname: 'x' },
+      baby: { name: '测试宝宝', birthDate: null, sex: null, feedingMode: null, allergies: null, nickname: 'x' },
       updatedAt: '2026-12-07T02:00:00.000Z',
       updatedBy: 'seed',
     }))
@@ -173,9 +173,9 @@ function runSelfTest() {
       profileFieldRejected: result.errors.some(line => line.includes(PROFILE_SPEC.file) && line.includes('nickname')),
     }
     console.log('self-test fixtures: ' + JSON.stringify(detected))
-    if (Object.values(detected).some(value => !value)) { console.error('self-test failed: expected all checks to hold'); return 0 }
-    console.log('self-test passed: numeric string / business-time Z / invalid enum rejected, audit-time Z accepted; expected validator result exit=1')
-    return 1
+    if (Object.values(detected).some(value => !value)) { console.error('self-test failed: expected all checks to hold'); return 1 }
+    console.log('self-test passed: invalid business data and profile fields rejected; audit timestamp with Z accepted')
+    return 0
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 

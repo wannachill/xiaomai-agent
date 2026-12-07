@@ -15,6 +15,9 @@
     "file": "profile.json",
     "doc": "profile",
     "note": "宝宝档案是家长在页面手填的权威数据，五项字段与枚举的真源就在这里：页面表单、read_profile 工具、lint-db 都从这里取，不得各自维护。null 表示「还没问过」；allergies 只有明确为空数组 [] 才表示「确认没有过敏」——这两件事在医疗建议上完全不同。月龄不落库，一律由 birthDate 现算。",
+    "focus": {
+      "note": "派生字段，不落库。按月龄算出本月龄段该读的知识库文档与起步关键词，由 profile.js 的 focusOf 生成，文档路径必须真实存在于 knowledge/ 下。"
+    },
     "fields": {
       "name": {
         "type": "string",
@@ -335,7 +338,7 @@
           "query": {
             "type": "string",
             "maxLength": 60,
-            "description": "短关键词，空格分隔，如「2月龄 奶量」「辅食 过敏」「肠胀气 安抚」"
+            "description": "短关键词，空格分隔；月龄相关的关键词先取 read_profile 返回的 focus.keywords，不要自行写死月龄"
           },
           "topK": {
             "type": "number",

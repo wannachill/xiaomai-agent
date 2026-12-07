@@ -88,6 +88,7 @@ const profileOutput = {
     missing: { type: 'array', items: { type: 'string' }, description: '没填的字段名；缺生日就不谈月龄，缺过敏史就不给确定性结论' },
     baby: { type: 'json', description: '五项原始值；null 表示还没问过，allergies 为 [] 才表示明确无过敏' },
     age: { type: 'json', description: '宿主按 +08:00 算好的 { days, weeks, months, monthDays }；生日没填时为 null，禁止自己换算' },
+    focus: { type: 'json', description: '派生：本月龄段该读的文档、起步关键词、临近里程碑；生日没填时为 null。不要自己推算' },
     updatedAt: { type: 'json', description: '档案最后修改时间；null 表示还没保存过（不能声明成 string，空白档案会直接让工具报错）' },
   },
 }

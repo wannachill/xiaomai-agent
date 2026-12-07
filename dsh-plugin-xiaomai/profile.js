@@ -17,6 +17,24 @@ export const PROFILE_FILE = PROFILE_SPEC.file
 /** 五项字段，顺序即页面与 missing 的展示顺序。 */
 export const FIELDS = Object.keys(PROFILE_SPEC.fields)
 
+/** 月龄段 → 该读的文档与起步关键词；这是动态适配的唯一映射源。 */
+export const FOCUS_BANDS = [
+  { max: 1, band: '0-1', docs: ['monthly/01-1到3月龄.md'], keywords: ['月龄', '奶量', '睡眠'] },
+  { max: 3, band: '1-3', docs: ['monthly/01-1到3月龄.md'], keywords: ['月龄', '奶量', '肠胀气', '趴'] },
+  { max: 4, band: '4', docs: ['monthly/02-4月龄.md'], keywords: ['4月龄', '翻身', '睡眠倒退'] },
+  { max: 6, band: '5-6', docs: ['monthly/03-5到6月龄.md'], keywords: ['5月龄', '辅食准备', '靠坐'] },
+  { max: 9, band: '7-9', docs: ['monthly/04-7到9月龄.md'], keywords: ['7月龄', '爬', '辅食进阶'] },
+  { max: 12, band: '10-12', docs: ['monthly/05-10到12月龄.md'], keywords: ['10月龄', '扶走', '语言'] },
+  { max: Infinity, band: '12+', docs: ['growth/01-生长与儿保.md'], keywords: ['幼儿', '生长', '儿保'] },
+]
+
+/** 仅在临近 45 天内出现的里程碑提醒。 */
+export const FOCUS_NEXT = [
+  { atMonths: 4, label: '翻身期', doc: 'monthly/02-4月龄.md' },
+  { atMonths: 6, label: '准备辅食', doc: 'feeding/02-辅食添加.md' },
+  { atMonths: 12, label: '周岁体检', doc: 'growth/01-生长与儿保.md' },
+]
+
 /** 产品只服务 +08:00 的家庭：月龄的日界固定在 +08:00，不跟随宿主时区。 */
 const TZ_OFFSET_MIN = 8 * 60
 /** 生日下限：再早就是手误（1024 这种），不是真的宝宝。 */
@@ -237,15 +255,63 @@ export function ageOf (birthDate, now = new Date()) {
   return { days, weeks: Math.floor(days / 7), months, monthDays }
 }
 
+function addCalendarMonths (date, months) {
+  const index = date.getUTCMonth() + months
+  const year = date.getUTCFullYear() + Math.floor(index / 12)
+  const month = ((index % 12) + 12) % 12
+  const day = Math.min(date.getUTCDate(), new Date(Date.UTC(year, month + 1, 0)).getUTCDate())
+  return new Date(Date.UTC(year, month, day))
+}
+
+/** 找到 ageOf 首次达到指定月龄的 +08:00 日历日，兼容 29–31 日生日。 */
+function milestoneDate (birthDate, months) {
+  const [year, month, day] = birthDate.split('-').map(Number)
+  const candidate = addCalendarMonths(new Date(Date.UTC(year, month - 1, day)), months)
+  for (let offset = 0; offset <= 31; offset++) {
+    const target = new Date(candidate.getTime() + offset * 86400000)
+    const atStartOfDay = new Date(target.getTime() - TZ_OFFSET_MIN * 60000)
+    if (ageOf(birthDate, atStartOfDay)?.months >= months) return target
+  }
+  return candidate
+}
+
+/** 从已由 ageOf 算好的月龄中派生当前适配文档与临近里程碑，不写入档案。 */
+export function focusOf (age, now = new Date(), birthDate = null) {
+  if (age === null) return null
+  const band = FOCUS_BANDS.find(item => age.months <= item.max)
+  if (!band) return null
+
+  const [year, month, day] = todayAtTz(now).split('-').map(Number)
+  const today = new Date(Date.UTC(year, month - 1, day))
+  const anchor = new Date(today.getTime() - age.monthDays * 86400000)
+  const validBirthDate = typeof birthDate === 'string' && isDate(birthDate)
+  const next = FOCUS_NEXT.map(item => {
+    const target = validBirthDate
+      ? milestoneDate(birthDate, item.atMonths)
+      : addCalendarMonths(anchor, item.atMonths - age.months)
+    const inDays = Math.round((target.getTime() - today.getTime()) / 86400000)
+    return { ...item, inDays }
+  }).filter(item => item.inDays >= 0 && item.inDays <= 45)
+    .sort((a, b) => a.inDays - b.inDays)[0] || null
+
+  return {
+    monthBand: band.band,
+    docs: [...band.docs],
+    keywords: [...band.keywords],
+    next,
+  }
+}
+
 /**
  * 把文档整理成工具返回值：补上 filled / missing / age。
  * @param {object} doc 档案文档。
  * @param {Date} [now] 当前时刻。
- * @returns {{filled: boolean, missing: string[], baby: object, age: object|null, updatedAt: string|null}} 摘要。
+ * @returns {{filled: boolean, missing: string[], baby: object, age: object|null, focus: object|null, updatedAt: string|null}} 摘要。
  */
 export function summarize (doc, now = new Date()) {
   const baby = doc.baby || {}
   const missing = FIELDS.filter(field => baby[field] === null || baby[field] === undefined)
+  const age = ageOf(baby.birthDate ?? null, now)
   return {
     filled: missing.length === 0,
     missing,
@@ -256,7 +322,8 @@ export function summarize (doc, now = new Date()) {
       feedingMode: baby.feedingMode ?? null,
       allergies: baby.allergies ?? null,
     },
-    age: ageOf(baby.birthDate ?? null, now),
+    age,
+    focus: focusOf(age, now, baby.birthDate ?? null),
     updatedAt: doc.updatedAt ?? null,
   }
 }

@@ -18,6 +18,7 @@ fail() {
 }
 
 node tools/lint-db.mjs || fail "mock/db 校验未通过"
+node tools/lint-focus.mjs || fail "focus 月龄映射或文档路径校验未通过"
 node tools/lint-knowledge.mjs knowledge >/dev/null || {
   node tools/lint-knowledge.mjs knowledge
   fail "知识库 lint 未通过"
@@ -31,4 +32,4 @@ node tools/sync-persona.mjs --check >/dev/null || {
   fail "人设与 AGENTS.md 未同步"
 }
 
-echo "[pre-commit] 通过：db / knowledge / contract / persona"
+echo "[pre-commit] 通过：db / focus / knowledge / contract / persona"
