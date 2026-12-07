@@ -1048,4 +1048,25 @@ async function finishRecording () {
 
 micEl.addEventListener('click', () => { toggleMic() })
 
+/* ---------------- 版本对不上：页面是新的，BFF 是旧的 ---------------- */
+
+const staleBar = document.getElementById('staleBar')
+const staleClose = document.getElementById('staleClose')
+
+/** 静态文件每次请求现读磁盘，进程却是启动那一刻的代码——改完后端不重启，
+ *  就会出现「页面新、BFF 旧」：错误文案、新增字段全都对不上，排查时最费时间。
+ *  更早的 BFF 没有 stale 字段，所以「字段不存在」同样按旧代码处理（正是它的症状）。 */
+async function checkBuild () {
+  try {
+    const response = await fetch('./api/health', { cache: 'no-store' })
+    const health = await response.json().catch(() => null)
+    staleBar.hidden = !(!health || health.stale !== false)
+  } catch {
+    // 连不上的情况交给发消息时的错误提示，这里不重复吵。
+  }
+}
+
+if (staleClose) staleClose.addEventListener('click', () => { staleBar.hidden = true })
+checkBuild()
+
 inputEl.focus()

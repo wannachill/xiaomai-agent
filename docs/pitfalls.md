@@ -699,6 +699,20 @@ allowBuilds:
 
 ---
 
+### P51 改了后端没重启：页面新、BFF 旧，看着像新 bug
+
+**症状**：P50 的错误翻译上线后，页面仍旧只显示 `Insufficient Balance (request_id: …)`——很像翻译没生效，实际是**那个 node 进程还是旧代码**。
+
+**根因**：静态文件（`app/web/*`）是每次请求现读磁盘的，所以刷新页面一定拿到最新前端；`server.mjs` 却是进程启动那一刻的版本。于是「前端新 + 后端旧」是默认组合：新前端读 `event.kind` / `event.detail`，旧 BFF 根本不发这两个字段，回退成原文。反过来「前端旧 + 后端新」几乎不会发生（没人会为了看改动去重启静态文件）。
+
+**处置**：`/api/health` 报 `stale`（磁盘 `server.mjs` 的 mtime 比本进程启动时新）与 `startedAt` / `uptimeSec`；页面加载时查一次，`stale` 为真就在导航下挂一条黄条「本地服务还在跑旧代码，重启 `node app/server.mjs`」。旧 BFF 没有 `stale` 字段，也按旧代码处理——这正是它的症状，用户不需要理解 mtime 就能自愈。
+
+**出处**：2026-12-07 `app/server.mjs`（`BOOTED_MTIME`）、`app/web/app.js` 的 `checkBuild`。复现方式：起服务 → `touch app/server.mjs` → 刷新页面，黄条出现；重启进程后消失。
+
+**原则**：任何「前端读得到、后端发不出」的字段都要有一个**出口**能说明是谁旧了。别把「重启一下」当成口头约定——约定会被忘掉，接口字段不会。
+
+---
+
 ## 上线前检查清单
 
 1. 完整契约和生成同步检查通过；新增工具有 spec 与 handler，未手抄输入约束。

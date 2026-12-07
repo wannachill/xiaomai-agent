@@ -71,6 +71,42 @@ body { overflow: hidden; }
 .sb-batt { width: 20px; height: 10px; border-radius: 3px; opacity: .85; }
 
 /* ---- 导航栏：小程序 44px 标准 ---- */
+/* 旧代码提示条：静态文件是每次现读磁盘的，进程代码却是启动那一刻的，
+   所以「改了后端没重启」会静默地出现页面新、BFF 旧。只有页面能把它说出来。 */
+.stale-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px var(--pad);
+  background: #fff8e6;
+  border-bottom: 1px solid #ffe3b0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #8a5a00;
+}
+/* .stale-bar 自带 display:flex，会盖掉 [hidden] 的 display:none（踩过这个坑），必须显式还原。 */
+.stale-bar[hidden] { display: none; }
+.stale-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #f0a400; }
+.stale-text { flex: 1; min-width: 0; }
+.stale-text code {
+  font: inherit;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgba(240, 164, 0, .16);
+  user-select: text;
+}
+.stale-x {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: #8a5a00;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
 .nav {
   flex: none;
   min-height: 48px;

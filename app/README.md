@@ -92,6 +92,20 @@ node app/server.mjs
 
 它不写 `mock/db`、不联网；`ok` 模式会写一条历史，测完 `git checkout -- app/data`。
 
+## 改了后端要重启（页面会自己说）
+
+静态文件是**每次请求现读磁盘**的，而进程里的 JS 是**启动那一刻**的版本。所以改完 `app/server.mjs`
+忘了重启，就会出现「页面是新代码、BFF 是旧代码」：新的事件字段（比如错误分类的 `kind`）压根不会发出来，
+错误文案退回引擎原文，看起来像一个新 bug，实际只是旧进程。
+
+`/api/health` 现在带 `stale`（磁盘上的 `server.mjs` 比本进程启动时新）与 `startedAt` / `uptimeSec`。
+页面加载时查一次，`stale` 为真就在导航下面出一条黄色提示条：「本地服务还在跑旧代码，重启 `node app/server.mjs` 后新改动才生效」。
+更早的 BFF 没有这个字段，也按旧代码处理——那正是它的症状。
+
+```bash
+curl -s http://127.0.0.1:8787/api/health | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).stale))"
+```
+
 ## 历史对话
 
 右上角「历史」打开底部抽屉，列出最近会话（标题取第一句、更新时间、轮数、助手第一段回复的摘要），点一条即回放；左侧「删除」按两次确认。

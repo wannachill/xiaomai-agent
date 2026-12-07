@@ -18,7 +18,7 @@
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { readFile, stat, writeFile, mkdtemp, rm } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +33,16 @@ import * as history from '../lib/history.mjs'
 const APP = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(APP, '..')
 const WEB = join(APP, 'web')
+
+/* 这个进程自己是什么时候起来的、当时的 server.mjs 是哪一版。
+   静态文件是每次请求现读磁盘的，所以「改了后端但没重启」会出现
+   页面是新代码、BFF 是旧代码的错位——错误文案、字段都可能对不上。
+   /api/health 把这件事报出来，页面才能在开口之前提醒一句。 */
+const SERVER_FILE = fileURLToPath(import.meta.url)
+const BOOTED_AT = Date.now()
+const BOOTED_MTIME = (() => {
+  try { return statSync(SERVER_FILE).mtimeMs } catch { return 0 }
+})()
 
 const argv = process.argv.slice(2)
 const flag = name => {
@@ -654,12 +664,18 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/api/health') {
     const asr = localAsr.availability()
     const stream = streamingAsr.availability()
+    // 磁盘上的 server.mjs 比本进程启动时新 → 本进程是旧代码，改动还没生效。
+    let stale = false
+    try { stale = statSync(SERVER_FILE).mtimeMs > BOOTED_MTIME + 1 } catch {}
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(JSON.stringify({
       ok: existsSync(DSH_EXE) && existsSync(join(ROOT, 'mock/db')),
       engine: DSH_EXE,
       engineExists: existsSync(DSH_EXE),
       cwd: ROOT,
+      startedAt: new Date(BOOTED_AT).toISOString(),
+      uptimeSec: Math.round((Date.now() - BOOTED_AT) / 1000),
+      stale,
       asr: ASR_URL ? 'remote' : asr.ok ? 'local' : 'missing',
       asrLocal: asr.ok ? { model: asr.model, threads: asr.threads, sizeMB: asr.sizeMB } : asr.reason,
       asrStream: stream.ok ? { ready: true, threads: stream.threads } : { ready: false, reason: stream.reason },

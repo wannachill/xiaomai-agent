@@ -28,6 +28,14 @@
         </div>
       </header>
 
+      <!-- 后端进程跑的是旧代码（改了没重启）时才出现：静态文件每次现读磁盘，
+           所以会出现「页面是新的、BFF 是旧的」这种错位，说清楚比让人猜强。 -->
+      <div class="stale-bar" id="staleBar" role="status" hidden>
+        <span class="stale-dot"></span>
+        <span class="stale-text">本地服务还在跑旧代码，重启 <code>node app/server.mjs</code> 后新改动才生效</span>
+        <button class="stale-x" id="staleClose" aria-label="关闭提示">×</button>
+      </div>
+
       <main class="chat" id="list" aria-live="polite">
         <div class="dayline"><span>今天</span></div>
         <div class="hint" id="hint">
